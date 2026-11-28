@@ -36,7 +36,9 @@ const Footer = () => {
             {/* Social Links */}
             <div className="flex items-center gap-3 pt-1">
               <a 
-                href="#instagram" 
+                href="https://instagram.com/ticketmahal" 
+                target="_blank"
+                rel="noopener noreferrer"
                 aria-label="Instagram"
                 className="w-8 h-8 rounded-full bg-ticket-charcoal/5 border border-ticket-charcoal/15 flex items-center justify-center text-ticket-charcoal/70 hover:text-ticket-burgundy hover:border-ticket-burgundy/40 transition-all"
               >
@@ -47,26 +49,36 @@ const Footer = () => {
                 </svg>
               </a>
               <a 
-                href="#facebook" 
+                href="https://facebook.com/ticketmahal" 
+                target="_blank"
+                rel="noopener noreferrer"
                 aria-label="Facebook"
                 className="w-8 h-8 rounded-full bg-ticket-charcoal/5 border border-ticket-charcoal/15 flex items-center justify-center text-ticket-charcoal/70 hover:text-ticket-burgundy hover:border-ticket-burgundy/40 transition-all text-xs font-bold"
               >
                 f
               </a>
               <a 
-                href="#twitter" 
+                href="https://x.com/ticketmahal" 
+                target="_blank"
+                rel="noopener noreferrer"
                 aria-label="Twitter"
                 className="w-8 h-8 rounded-full bg-ticket-charcoal/5 border border-ticket-charcoal/15 flex items-center justify-center text-ticket-charcoal/70 hover:text-ticket-burgundy hover:border-ticket-burgundy/40 transition-all text-xs font-bold"
               >
                 𝕏
               </a>
-              <a 
-                href="#share" 
+              <button 
+                onClick={() => {
+                  if (navigator.share) {
+                    navigator.share({ title: 'Ticket Mahal', url: 'https://ticketmahal.com' }).catch(() => {});
+                  } else {
+                    navigator.clipboard.writeText('https://ticketmahal.com');
+                  }
+                }}
                 aria-label="Share"
                 className="w-8 h-8 rounded-full bg-ticket-charcoal/5 border border-ticket-charcoal/15 flex items-center justify-center text-ticket-charcoal/70 hover:text-ticket-burgundy hover:border-ticket-burgundy/40 transition-all"
               >
                 <Share2 size={15} />
-              </a>
+              </button>
             </div>
           </div>
 
@@ -91,12 +103,12 @@ const Footer = () => {
               Support & Help
             </h4>
             <ul className="space-y-2.5 text-xs sm:text-sm text-ticket-charcoal/80 font-normal">
-              <li><a href="#how-to-book" className="hover:text-ticket-burgundy transition-colors">How to Book Tickets</a></li>
-              <li><a href="#customer-support" className="hover:text-ticket-burgundy transition-colors">Customer Support</a></li>
-              <li><a href="#faqs" className="hover:text-ticket-burgundy transition-colors">Frequently Asked Questions</a></li>
-              <li><a href="#refund-policy" className="hover:text-ticket-burgundy transition-colors">Refund & Cancellation</a></li>
-              <li><a href="#terms" className="hover:text-ticket-burgundy transition-colors">Terms of Service</a></li>
-              <li><a href="#privacy" className="hover:text-ticket-burgundy transition-colors">Privacy Policy</a></li>
+              <li><Link to="/faqs" className="hover:text-ticket-burgundy transition-colors">How to Book Tickets</Link></li>
+              <li><Link to="/contact" className="hover:text-ticket-burgundy transition-colors">Customer Support</Link></li>
+              <li><Link to="/faqs" className="hover:text-ticket-burgundy transition-colors">Frequently Asked Questions</Link></li>
+              <li><Link to="/terms" className="hover:text-ticket-burgundy transition-colors">Refund & Cancellation</Link></li>
+              <li><Link to="/terms" className="hover:text-ticket-burgundy transition-colors">Terms of Service</Link></li>
+              <li><Link to="/privacy" className="hover:text-ticket-burgundy transition-colors">Privacy Policy</Link></li>
             </ul>
           </div>
 
@@ -106,12 +118,12 @@ const Footer = () => {
               Ticket Mahal
             </h4>
             <ul className="space-y-2.5 text-xs sm:text-sm text-ticket-charcoal/80 font-normal">
-              <li><a href="#about-us" className="hover:text-ticket-burgundy transition-colors">About Us</a></li>
-              <li><a href="#venues" className="hover:text-ticket-burgundy transition-colors">Venues & Partners</a></li>
-              <li><a href="#list-event" className="hover:text-ticket-burgundy transition-colors">List Your Event</a></li>
-              <li><a href="#careers" className="hover:text-ticket-burgundy transition-colors">Careers</a></li>
-              <li><a href="#press" className="hover:text-ticket-burgundy transition-colors">Press & Media</a></li>
-              <li><a href="#contact" className="hover:text-ticket-burgundy transition-colors">Contact Us</a></li>
+              <li><Link to="/about" className="hover:text-ticket-burgundy transition-colors">About Us</Link></li>
+              <li><Link to="/venues" className="hover:text-ticket-burgundy transition-colors">Venues & Partners</Link></li>
+              <li><Link to="/become-an-organizer" className="hover:text-ticket-burgundy transition-colors">List Your Event</Link></li>
+              <li><Link to="/about" className="hover:text-ticket-burgundy transition-colors">Careers</Link></li>
+              <li><Link to="/about" className="hover:text-ticket-burgundy transition-colors">Press & Media</Link></li>
+              <li><Link to="/contact" className="hover:text-ticket-burgundy transition-colors">Contact Us</Link></li>
             </ul>
           </div>
 

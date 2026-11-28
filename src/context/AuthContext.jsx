@@ -54,7 +54,7 @@ export const AuthProvider = ({ children }) => {
 
     const emailRedirectTo = isLocalhost
       ? `${window.location.origin}/auth/callback`
-      : 'https://ticketmahal.ae/auth/callback';
+      : 'https://ticketmahal.com/auth/callback';
 
     return await supabase.auth.signUp({
       email: normalizedEmail,
@@ -100,7 +100,7 @@ export const AuthProvider = ({ children }) => {
 
     const redirectTo = isLocalhost
       ? `${window.location.origin}/auth/callback`
-      : 'https://ticketmahal.ae/auth/callback';
+      : 'https://ticketmahal.com/auth/callback';
 
     return await supabase.auth.signInWithOAuth({
       provider: 'google',

@@ -8,6 +8,7 @@ import { dummyMovies } from '../data/dummyMovies';
 import WishlistButton from '../components/wishlist/WishlistButton';
 
 const allCategoriesList = [
+  { id: 'all', name: 'All Categories' },
   { id: 'movies-cinema', name: 'Movies & Cinema' },
   { id: 'concerts', name: 'Concerts' },
   { id: 'theatre-shows', name: 'Theatre & Shows' },
@@ -16,18 +17,31 @@ const allCategoriesList = [
   { id: 'family-attractions', name: 'Family Attractions' },
   { id: 'dining-experiences', name: 'Dining Experiences' },
   { id: 'festivals', name: 'Festivals' },
+  { id: 'arabic-events', name: 'Arabic Events' },
+  { id: 'exhibitions', name: 'Exhibitions' },
+  { id: 'workshops', name: 'Workshops' },
 ];
+
+// Helper to normalize any incoming category slug or alias
+function normalizeCategorySlug(slug) {
+  if (!slug || slug === 'all') return 'all';
+  const clean = slug.toLowerCase().trim();
+  if (clean === 'music') return 'concerts';
+  if (clean === 'theatre' || clean === 'plays') return 'theatre-shows';
+  if (clean === 'attractions' || clean === 'family') return 'family-attractions';
+  if (clean === 'dining' || clean === 'food') return 'dining-experiences';
+  if (clean === 'movies' || clean === 'cinema') return 'movies-cinema';
+  return clean;
+}
 
 export default function CategoryPage() {
   const { categorySlug } = useParams();
-  const [activeTab, setActiveTab] = useState(categorySlug || 'movies-cinema');
+  const [activeTab, setActiveTab] = useState(normalizeCategorySlug(categorySlug) || 'all');
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    if (categorySlug) {
-      setActiveTab(categorySlug);
-    }
+    setActiveTab(normalizeCategorySlug(categorySlug) || 'all');
   }, [categorySlug]);
 
   const activeCategoryObj = allCategoriesList.find(c => c.id === activeTab) || allCategoriesList[0];

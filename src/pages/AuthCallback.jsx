@@ -294,7 +294,7 @@ const AuthCallback = () => {
 
       const emailRedirectTo = isLocalhost
         ? `${window.location.origin}/auth/callback`
-        : 'https://ticketmahal.ae/auth/callback';
+        : 'https://ticketmahal.com/auth/callback';
 
       const { error } = await supabase.auth.resend({
         type: 'signup',

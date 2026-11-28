@@ -175,7 +175,7 @@ export default function TicketVerificationPage() {
           )}
 
           <div className="mt-6 pt-4 border-t border-ticket-beige/40 text-center text-[11px] text-ticket-charcoal/40">
-            Secure verification provided by Ticket Mahal Gate Services &bull; ticketmahal.ae
+            Secure verification provided by Ticket Mahal Gate Services &bull; ticketmahal.com
           </div>
         </div>
       </main>

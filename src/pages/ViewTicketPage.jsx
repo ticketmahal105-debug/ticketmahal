@@ -475,14 +475,12 @@ export default function ViewTicketPage() {
                 </ul>
 
                 <div className="pt-2 text-[11px]">
-                  <a
-                    href="https://ticketmahal.ae/terms"
-                    target="_blank"
-                    rel="noreferrer"
+                  <Link
+                    to="/terms"
                     className="text-[#7A1F2B] hover:underline font-semibold"
                   >
                     View Ticket Mahal Terms & Conditions &rarr;
-                  </a>
+                  </Link>
                 </div>
               </div>
 
@@ -494,7 +492,7 @@ export default function ViewTicketPage() {
             <p className="font-playfair font-bold text-[#7A1F2B] tracking-wider text-sm">
               TICKET MAHAL
             </p>
-            <p className="text-[11px] mt-0.5">Your Ticket. Your Experience. &bull; ticketmahal.ae</p>
+            <p className="text-[11px] mt-0.5">Your Ticket. Your Experience. &bull; ticketmahal.com</p>
           </div>
 
         </div>

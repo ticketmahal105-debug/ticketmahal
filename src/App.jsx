@@ -25,6 +25,15 @@ import BookingDetailsPage from './pages/BookingDetailsPage';
 import WishlistPage from './pages/WishlistPage';
 import EventDetailsPage from './pages/EventDetailsPage';
 import CategoryPage from './pages/CategoryPage';
+import EventsPage from './pages/EventsPage';
+import VenuesPage from './pages/VenuesPage';
+import OrganizersPage from './pages/OrganizersPage';
+import AboutPage from './pages/AboutPage';
+import ContactPage from './pages/ContactPage';
+import FaqsPage from './pages/FaqsPage';
+import NotFoundPage from './pages/NotFoundPage';
+import TermsPage from './pages/TermsPage';
+import PrivacyPage from './pages/PrivacyPage';
 import PaymentCallbackPage from './pages/PaymentCallbackPage';
 import ViewTicketPage from './pages/ViewTicketPage';
 import TicketVerificationPage from './pages/TicketVerificationPage';
@@ -133,7 +142,16 @@ function App() {
           <AuthCallbackHandler />
           <Routes>
           <Route path="/" element={<Home />} />
+          <Route path="/events" element={<EventsPage />} />
           <Route path="/events/:slug" element={<EventDetailsPage />} />
+          <Route path="/venues" element={<VenuesPage />} />
+          <Route path="/organizers" element={<OrganizersPage />} />
+          <Route path="/become-an-organizer" element={<OrganizersPage />} />
+          <Route path="/about" element={<AboutPage />} />
+          <Route path="/contact" element={<ContactPage />} />
+          <Route path="/faqs" element={<FaqsPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/payment/callback" element={<PaymentCallbackPage />} />
           <Route path="/category/:categorySlug" element={<CategoryPage />} />
           <Route path="/categories" element={<CategoryPage />} />
@@ -233,6 +251,9 @@ function App() {
             <Route path="venues" element={<AdminVenues />} />
             <Route path="reports" element={<AdminReports />} />
           </Route>
+
+          {/* Branded 404 Catch-All Route for invalid URLs */}
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </BrowserRouter>
       </WishlistProvider>

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import NotFoundPage from './NotFoundPage';
 import { dummyMovies, getMovieBySlug } from '../data/dummyMovies';
 import WishlistButton from '../components/wishlist/WishlistButton';
 import { useAuth } from '../hooks/useAuth';
@@ -18,6 +19,8 @@ export default function EventDetailsPage() {
   const { slug } = useParams();
   const { user } = useAuth();
   const [movie, setMovie] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
   const [selectedShowtime, setSelectedShowtime] = useState('07:30 PM');
   const [ticketQuantity, setTicketQuantity] = useState(2);
   const [showTrailerModal, setShowTrailerModal] = useState(false);
@@ -25,10 +28,18 @@ export default function EventDetailsPage() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    const initialMovie = getMovieBySlug(slug) || dummyMovies[0];
-    setMovie(initialMovie);
+    const initialMovie = getMovieBySlug(slug);
+    if (initialMovie) {
+      setMovie(initialMovie);
+      setLoading(false);
+      document.title = initialMovie.seoTitle || `${initialMovie.title} – Showtimes & Tickets | TicketMahal`;
+      const metaDesc = document.querySelector('meta[name="description"]');
+      if (metaDesc) {
+        metaDesc.setAttribute('content', initialMovie.seoDescription || initialMovie.shortDescription);
+      }
+    }
 
-    // Fetch live updates from unified events store
+    // Also check live updates from unified events store
     getAdminEventById(slug).then(({ data }) => {
       if (data) {
         setMovie(prev => ({
@@ -44,19 +55,30 @@ export default function EventDetailsPage() {
           category: data.category || prev?.category,
           shortDescription: data.description || prev?.shortDescription
         }));
+        setNotFound(false);
+      } else if (!initialMovie) {
+        setNotFound(true);
       }
+      setLoading(false);
+    }).catch(() => {
+      if (!initialMovie) {
+        setNotFound(true);
+      }
+      setLoading(false);
     });
-
-    if (initialMovie) {
-      document.title = initialMovie.seoTitle || `${initialMovie.title} – Showtimes & Tickets | TicketMahal`;
-      const metaDesc = document.querySelector('meta[name="description"]');
-      if (metaDesc) {
-        metaDesc.setAttribute('content', initialMovie.seoDescription || initialMovie.shortDescription);
-      }
-    }
   }, [slug]);
 
-  if (!movie) return null;
+  if (loading) {
+    return (
+      <div className="bg-ticket-ivory min-h-screen flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-ticket-gold/30 border-t-ticket-burgundy rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (notFound || !movie) {
+    return <NotFoundPage />;
+  }
 
   const showtimes = ['04:15 PM', '07:30 PM', '09:45 PM', '11:15 PM'];
 

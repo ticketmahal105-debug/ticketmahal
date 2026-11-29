@@ -238,7 +238,7 @@ export async function downloadTicketPdf({ ticket, booking, user }) {
 
   // Generate QR
   qrY += 9;
-  const qrPayload = ticket.qr_token || `https://ticketmahal.ae/verify-ticket/${ticketNumber}`;
+  const qrPayload = ticket.qr_token || `https://ticketmahal.com/verify-ticket/${ticketNumber}`;
   try {
     const qrDataUrl = await QRCode.toDataURL(qrPayload, {
       errorCorrectionLevel: 'M',
@@ -337,7 +337,7 @@ export async function downloadTicketPdf({ ticket, booking, user }) {
   p2RightY += 2;
   doc.setTextColor(122, 31, 43);
   doc.setFont('helvetica', 'bold');
-  doc.text('View Ticket Mahal Terms & Conditions → ticketmahal.ae/terms', p2RightX, p2RightY);
+  doc.text('View Ticket Mahal Terms & Conditions → ticketmahal.com/terms', p2RightX, p2RightY);
 
   // 5. MINIMAL TICKET MAHAL FOOTER
   y = cardY + cardHeight - 12;
@@ -348,7 +348,7 @@ export async function downloadTicketPdf({ ticket, booking, user }) {
   doc.setTextColor(143, 135, 124);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7);
-  doc.text('Your Ticket. Your Experience. • ticketmahal.ae', pageWidth / 2, y + 4.5, { align: 'center' });
+  doc.text('Your Ticket. Your Experience. • ticketmahal.com', pageWidth / 2, y + 4.5, { align: 'center' });
 
   // Save PDF
   doc.save(`TicketMahal-${ticketNumber}.pdf`);

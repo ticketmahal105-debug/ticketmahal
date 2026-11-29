@@ -62,7 +62,7 @@ export default function ViewTicketPage() {
                     el => !apiTickets.some(nt => nt.ticket_number === el.ticket_number)
                   );
                   localStorage.setItem('tm_local_tickets', JSON.stringify([...apiTickets, ...nonDuplicates]));
-                } catch (_) {}
+                } catch (_) { }
               }
             }
           }
@@ -75,12 +75,12 @@ export default function ViewTicketPage() {
           try {
             const local = JSON.parse(localStorage.getItem('tm_local_tickets') || '[]');
             const matching = local.filter(
-              t => t.ticket_number === lookupToken || 
-                   t.booking_reference === lookupToken ||
-                   t.booking_id === lookupToken
+              t => t.ticket_number === lookupToken ||
+                t.booking_reference === lookupToken ||
+                t.booking_id === lookupToken
             );
             if (matching.length > 0) loaded = matching;
-          } catch (_) {}
+          } catch (_) { }
         }
 
         // 3. Fallback: Query Supabase directly
@@ -147,14 +147,14 @@ export default function ViewTicketPage() {
   const event = currentTicket?.events || {};
   const booking = currentTicket?.bookings || {};
 
-  const isDemo = currentTicket?.payment_mode === 'demo' || 
-                 booking?.payment_mode === 'demo' || 
-                 currentTicket?.booking_reference?.startsWith('DEMO');
+  const isDemo = currentTicket?.payment_mode === 'demo' ||
+    booking?.payment_mode === 'demo' ||
+    currentTicket?.booking_reference?.startsWith('DEMO');
 
-  const customerName = currentTicket?.customer_name || 
-                       booking?.customer_name || 
-                       (user?.user_metadata?.first_name ? `${user.user_metadata.first_name} ${user.user_metadata.last_name || ''}`.trim() : null) || 
-                       'Valued Guest';
+  const customerName = currentTicket?.customer_name ||
+    booking?.customer_name ||
+    (user?.user_metadata?.first_name ? `${user.user_metadata.first_name} ${user.user_metadata.last_name || ''}`.trim() : null) ||
+    'Valued Guest';
 
   const handleDownload = async () => {
     if (!currentTicket) return;
@@ -261,7 +261,7 @@ export default function ViewTicketPage() {
         {/* MASTER DIGITAL E-TICKET (Exact Reference Structure) */}
         {/* ============================================================== */}
         <div className="bg-white border-2 border-[#7A1F2B] rounded-2xl shadow-xl overflow-hidden p-6 sm:p-8 print:border-none print:shadow-none print:p-0">
-          
+
           {/* SECTION 1: TOP BRANDING AREA */}
           <div className="flex items-center justify-between pb-5 border-b border-[#F0EBE1]">
             <div className="flex items-center gap-2">
@@ -376,13 +376,13 @@ export default function ViewTicketPage() {
                 </span>
 
                 {/* MACHINE-READABLE QR CODE */}
-                <div 
+                <div
                   className="p-3 bg-white border border-[#EDE3D5] rounded-xl shadow-inner my-1"
                   role="img"
                   aria-label={`QR Code for Ticket ${currentTicket.ticket_number}`}
                 >
                   <QRCodeSVG
-                    value={currentTicket.qr_token || `https://ticketmahal.ae/verify-ticket/${currentTicket.ticket_number}`}
+                    value={currentTicket.qr_token || `https://ticketmahal.com/verify-ticket/${currentTicket.ticket_number}`}
                     size={140}
                     bgColor="#FFFFFF"
                     fgColor="#1C1C1C"
@@ -407,7 +407,7 @@ export default function ViewTicketPage() {
           {/* SECTION 4: SECOND BORDERED INFORMATION PANEL */}
           <div className="mt-6 border-2 border-[#7A1F2B] rounded-2xl bg-white p-5 sm:p-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              
+
               {/* LEFT: This Is Your E-Ticket */}
               <div className="space-y-3">
                 <div className="inline-block px-3 py-1 bg-[#7A1F2B] text-white text-[11px] font-bold uppercase tracking-wider rounded-md">
@@ -485,7 +485,13 @@ export default function ViewTicketPage() {
                     to="/refund-policy"
                     className="text-[#7A1F2B] hover:underline font-semibold"
                   >
-                    Refund & Cancellation Policy &rarr;
+                    Refund Policy &rarr;
+                  </Link>
+                  <Link
+                    to="/contact"
+                    className="text-[#7A1F2B] hover:underline font-semibold"
+                  >
+                    Contact Concierge &rarr;
                   </Link>
                 </div>
               </div>

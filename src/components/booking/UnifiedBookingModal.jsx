@@ -12,6 +12,7 @@ import { createDemoBooking } from '../../services/ngeniusService';
 import { saveLocalTickets } from '../../services/ticketsService';
 import { saveLocalBookings } from '../../services/bookingsService';
 import { downloadTicketPdf } from '../../utils/ticketPdfGenerator';
+import { CONTACT_CONFIG } from '../../config/contactConfig';
 
 // Default Data-Driven Cinema Layout Rows
 const DEFAULT_ROWS = [
@@ -1135,6 +1136,12 @@ export default function UnifiedBookingModal({
                 {downloadingPdf ? 'Generating PDF...' : 'Download Ticket (PDF)'}
               </button>
             </div>
+
+            <p className="text-[11px] text-neutral-500 pt-1">
+              Need assistance? Speak with our Concierge at{' '}
+              <a href={CONTACT_CONFIG.phoneTel} className="text-[#7A1F2B] font-semibold underline">{CONTACT_CONFIG.phoneCleanDisplay}</a> or{' '}
+              <a href={CONTACT_CONFIG.whatsAppUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-700 font-semibold underline">WhatsApp</a>.
+            </p>
 
             <button
               onClick={handleClose}

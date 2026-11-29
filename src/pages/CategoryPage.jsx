@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { Star, Clock, ChevronRight, Film, Search, Filter } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import NotFoundPage from './NotFoundPage';
 import { dummyMovies } from '../data/dummyMovies';
 import WishlistButton from '../components/wishlist/WishlistButton';
 
@@ -36,13 +37,20 @@ function normalizeCategorySlug(slug) {
 
 export default function CategoryPage() {
   const { categorySlug } = useParams();
-  const [activeTab, setActiveTab] = useState(normalizeCategorySlug(categorySlug) || 'all');
+  const normalizedSlug = categorySlug ? normalizeCategorySlug(categorySlug) : 'all';
+  const isValidCategory = !categorySlug || normalizedSlug === 'all' || allCategoriesList.some(c => c.id === normalizedSlug);
+
+  const [activeTab, setActiveTab] = useState(normalizedSlug);
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    setActiveTab(normalizeCategorySlug(categorySlug) || 'all');
-  }, [categorySlug]);
+    setActiveTab(normalizedSlug);
+  }, [categorySlug, normalizedSlug]);
+
+  if (!isValidCategory) {
+    return <NotFoundPage />;
+  }
 
   const activeCategoryObj = allCategoriesList.find(c => c.id === activeTab) || allCategoriesList[0];
 

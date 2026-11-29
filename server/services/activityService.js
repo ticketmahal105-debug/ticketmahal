@@ -70,7 +70,7 @@ export function getActivities() {
  */
 export async function sendOwnerBookingNotification({ booking, tickets, event, seats }) {
   const resendApiKey = process.env.RESEND_API_KEY;
-  const ownerEmail = process.env.OWNER_NOTIFICATION_EMAIL || process.env.RESEND_OWNER_EMAIL || 'admin@ticketmahal.ae';
+  const ownerEmail = process.env.OWNER_NOTIFICATION_EMAIL || process.env.RESEND_OWNER_EMAIL || 'admin@ticketmahal.com';
 
   if (!resendApiKey) {
     console.log('[Owner Email Notice] RESEND_API_KEY not configured. Owner email skipped safely.');

@@ -244,7 +244,7 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
         </div>
         <div class="footer">
           &copy; ${new Date().getFullYear()} Ticket Mahal L.L.C. Dubai, UAE.<br>
-          Need assistance? Contact support@ticketmahal.ae
+          Need assistance? Contact support@ticketmahal.com
         </div>
       </div>
     </body>

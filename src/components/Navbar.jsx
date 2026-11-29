@@ -5,6 +5,7 @@ import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import AuthModal from './auth/AuthModal';
 import UserMenu from './UserMenu';
+import { CONTACT_CONFIG } from '../config/contactConfig';
 
 const Navbar = () => {
   const [scrolled, setScrolled] = useState(false);
@@ -429,9 +430,9 @@ const Navbar = () => {
 
                 {/* Socials */}
                 <div className="flex gap-5 text-xs font-medium text-ticket-charcoal/50">
-                  <a href="https://instagram.com/ticketmahal" target="_blank" rel="noopener noreferrer" className="hover:text-ticket-burgundy transition-colors">Instagram</a>
-                  <a href="https://x.com/ticketmahal" target="_blank" rel="noopener noreferrer" className="hover:text-ticket-burgundy transition-colors">Twitter</a>
-                  <a href="https://linkedin.com/company/ticketmahal" target="_blank" rel="noopener noreferrer" className="hover:text-ticket-burgundy transition-colors">LinkedIn</a>
+                  <a href={CONTACT_CONFIG.socialMedia.instagram.url} target="_blank" rel="noopener noreferrer" className="hover:text-ticket-burgundy transition-colors">Instagram</a>
+                  <a href={CONTACT_CONFIG.socialMedia.twitter.url} target="_blank" rel="noopener noreferrer" className="hover:text-ticket-burgundy transition-colors">Twitter</a>
+                  <a href={CONTACT_CONFIG.socialMedia.facebook.url} target="_blank" rel="noopener noreferrer" className="hover:text-ticket-burgundy transition-colors">Facebook</a>
                 </div>
 
                 {/* Brand Tagline */}

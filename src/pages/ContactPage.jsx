@@ -1,26 +1,14 @@
-import { useState, useEffect } from 'react';
-import { Mail, Phone, MapPin, Clock, Send, CheckCircle2, AlertCircle, HelpCircle, ArrowRight, MessageSquare, ExternalLink } from 'lucide-react';
+import { useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { Phone, Mail, MessageCircle, MapPin, Clock, ArrowRight, ShieldCheck, HelpCircle, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import { CONTACT_CONFIG } from '../config/contactConfig';
 
 export default function ContactPage() {
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    department: 'Ticketing & Booking Support',
-    bookingNumber: '',
-    message: ''
-  });
-
-  const [submitted, setSubmitted] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [deliveryStatus, setDeliveryStatus] = useState(null);
-
   useEffect(() => {
-    document.title = 'Contact Concierge & Customer Support | Ticket Mahal UAE';
+    document.title = 'Contact Us — Customer Concierge & Support | Ticket Mahal';
     window.scrollTo(0, 0);
 
     let canonical = document.querySelector('link[rel="canonical"]');
@@ -32,415 +20,259 @@ export default function ContactPage() {
     canonical.setAttribute('href', 'https://ticketmahal.com/contact');
   }, []);
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
-    if (errorMsg) setErrorMsg('');
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setErrorMsg('');
-
-    if (!formData.name.trim() || !formData.email.trim() || !formData.message.trim()) {
-      setErrorMsg('Please complete all required fields (Name, Email, and Message).');
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      const response = await fetch('/api/contact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
-      });
-
-      const data = await response.json().catch(() => ({}));
-
-      if (response.ok && data.success) {
-        setDeliveryStatus(data.delivered ? 'delivered_email' : 'logged_system');
-        setSubmitted(true);
-      } else {
-        setErrorMsg(data.error || 'Failed to dispatch message. Please use our direct email link below.');
-      }
-    } catch (err) {
-      // In case offline or sandbox prevents network POST
-      setErrorMsg('Network connection issue. Please contact us directly via support@ticketmahal.com or telephone.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const mailtoUrl = `mailto:support@ticketmahal.com?subject=${encodeURIComponent(`[Ticket Mahal Support] ${formData.department}`)}&body=${encodeURIComponent(`Name: ${formData.name}\nPhone: ${formData.phone}\nBooking #: ${formData.bookingNumber}\n\nMessage:\n${formData.message}`)}`;
-
   return (
     <div className="bg-ticket-ivory min-h-screen text-ticket-charcoal flex flex-col justify-between selection:bg-ticket-burgundy/20 selection:text-ticket-burgundy">
       <Navbar />
 
-      <main className="flex-1 pt-28 md:pt-32 pb-24">
-
-        {/* Hero Header */}
-        <div className="max-w-7xl mx-auto px-6 mb-12 text-left">
-          <div className="pb-8 border-b border-ticket-beige/60">
-            <div className="flex items-center gap-2 mb-2">
-              <span className="w-2 h-2 rounded-full bg-ticket-burgundy" />
-              <span className="text-xs uppercase tracking-[0.25em] font-semibold text-ticket-burgundy">
-                Patron Care & Concierge
-              </span>
+      <main className="flex-1 pt-28 md:pt-36 pb-24">
+        {/* HERO INTRO SECTION */}
+        <div className="max-w-7xl mx-auto px-6 mb-16 text-center">
+          <motion.div
+            initial={{ opacity: 0, y: 15 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5 }}
+            className="max-w-3xl mx-auto space-y-4"
+          >
+            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-ticket-burgundy/10 border border-ticket-burgundy/20 text-ticket-burgundy text-xs font-semibold tracking-wider uppercase">
+              <span className="w-1.5 h-1.5 rounded-full bg-ticket-burgundy animate-pulse" />
+              Ticket Mahal Concierge Care
             </div>
+
             <h1 className="font-playfair text-4xl sm:text-5xl md:text-6xl font-extrabold text-ticket-charcoal tracking-tight">
-              Connect With Ticket Mahal
+              We're Here to Help
             </h1>
-            <p className="text-sm sm:text-base text-ticket-charcoal/70 mt-3 max-w-3xl font-light leading-relaxed">
-              Our dedicated guest services concierge is available 7 days a week to assist with ticket reservations, payment confirmations, venue directions, and bespoke entertainment arrangements.
+
+            <p className="text-base sm:text-lg text-ticket-charcoal/70 font-light leading-relaxed max-w-2xl mx-auto">
+              Whether you have a question about your booking, need assistance with your tickets, or want to know more about an upcoming event, we're here to help.
             </p>
-          </div>
+          </motion.div>
         </div>
 
-        {/* Contact Info Cards */}
-        <div className="max-w-7xl mx-auto px-6 mb-16 text-left">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        {/* THREE PRIMARY CONTACT CHANNELS (Call Us, Email Us, WhatsApp Us) */}
+        <div className="max-w-7xl mx-auto px-6 mb-16">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
 
-            <div className="bg-ticket-white p-6 rounded-3xl border border-ticket-beige/80 shadow-sm space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-ticket-burgundy/10 text-ticket-burgundy flex items-center justify-center">
-                <Mail size={20} />
-              </div>
-              <h3 className="font-playfair text-base font-bold text-ticket-charcoal">
-                Direct Email Inquiries
-              </h3>
-              <p className="text-xs text-ticket-charcoal/65 leading-relaxed font-light">
-                Direct support for ticketing questions, refunds, or general queries.
-              </p>
-              <a
-                href="mailto:support@ticketmahal.com"
-                className="text-xs font-semibold text-ticket-burgundy hover:underline block pt-1"
-              >
-                support@ticketmahal.com
-              </a>
-            </div>
+            {/* OPTION 1: CALL US */}
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.1 }}
+              className="bg-ticket-white rounded-3xl p-8 sm:p-10 border border-ticket-beige/90 shadow-sm hover:shadow-xl hover:border-ticket-gold/40 transition-all duration-300 flex flex-col justify-between group"
+            >
+              <div className="space-y-4">
+                <div className="w-14 h-14 rounded-2xl bg-ticket-burgundy/10 text-ticket-burgundy flex items-center justify-center group-hover:scale-105 group-hover:bg-ticket-burgundy group-hover:text-white transition-all duration-300">
+                  <Phone size={26} />
+                </div>
 
-            <div className="bg-ticket-white p-6 rounded-3xl border border-ticket-beige/80 shadow-sm space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-ticket-gold/15 text-ticket-gold flex items-center justify-center">
-                <Phone size={20} />
-              </div>
-              <h3 className="font-playfair text-base font-bold text-ticket-charcoal">
-                Concierge Hotline
-              </h3>
-              <p className="text-xs text-ticket-charcoal/65 leading-relaxed font-light">
-                Telephone support for urgent booking or same-day admission queries.
-              </p>
-              <a
-                href="tel:+971480062425"
-                className="text-xs font-semibold text-ticket-burgundy hover:underline block pt-1"
-              >
-                +971 4 800 MAHAL (62425)
-              </a>
-            </div>
-
-            <div className="bg-ticket-white p-6 rounded-3xl border border-ticket-beige/80 shadow-sm space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-ticket-burgundy/10 text-ticket-burgundy flex items-center justify-center">
-                <MapPin size={20} />
-              </div>
-              <h3 className="font-playfair text-base font-bold text-ticket-charcoal">
-                Executive Offices
-              </h3>
-              <p className="text-xs text-ticket-charcoal/65 leading-relaxed font-light">
-                Boulevard Plaza, Tower 1, Level 14, Downtown Dubai, United Arab Emirates.
-              </p>
-              <span className="text-[11px] font-medium text-ticket-charcoal/50 block pt-1">
-                Dubai, UAE
-              </span>
-            </div>
-
-            <div className="bg-ticket-white p-6 rounded-3xl border border-ticket-beige/80 shadow-sm space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-ticket-gold/15 text-ticket-gold flex items-center justify-center">
-                <Clock size={20} />
-              </div>
-              <h3 className="font-playfair text-base font-bold text-ticket-charcoal">
-                Operating Hours
-              </h3>
-              <p className="text-xs text-ticket-charcoal/65 leading-relaxed font-light">
-                Monday to Sunday:
-              </p>
-              <span className="text-xs font-semibold text-ticket-charcoal block pt-1">
-                9:00 AM – 11:00 PM GST
-              </span>
-            </div>
-
-          </div>
-        </div>
-
-        {/* Main Grid: Contact Form & FAQ / Social links */}
-        <div className="max-w-7xl mx-auto px-6 mb-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 text-left">
-
-            {/* Form Column */}
-            <div className="lg:col-span-7 bg-ticket-white p-8 sm:p-12 rounded-3xl border border-ticket-beige/80 shadow-sm">
-              <span className="text-xs uppercase tracking-widest font-bold text-ticket-burgundy block mb-2">
-                Send a Message
-              </span>
-              <h2 className="font-playfair text-2xl sm:text-3xl font-bold text-ticket-charcoal mb-4">
-                How May We Assist You?
-              </h2>
-              <p className="text-xs sm:text-sm text-ticket-charcoal/70 mb-8 font-light">
-                Complete the inquiry form below and our guest concierge will attend to your request. For immediate assistance, feel free to use our direct phone hotline or email.
-              </p>
-
-              {submitted ? (
-                <div className="bg-[#FAF6EE] border border-emerald-300 rounded-2xl p-8 text-center space-y-4">
-                  <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 mx-auto flex items-center justify-center shadow-inner">
-                    <CheckCircle2 size={32} />
-                  </div>
-                  <h3 className="font-playfair text-xl font-bold text-ticket-charcoal">
-                    Inquiry Received
-                  </h3>
-                  <p className="text-xs sm:text-sm text-ticket-charcoal/70 max-w-md mx-auto leading-relaxed">
-                    Thank you, <strong>{formData.name}</strong>. Your message regarding <strong>{formData.department}</strong> has been logged with our customer support concierge. We typically respond within 2 to 4 business hours.
+                <div className="space-y-2">
+                  <h2 className="font-playfair text-2xl font-bold text-ticket-charcoal">
+                    Call Us
+                  </h2>
+                  <p className="text-sm text-ticket-charcoal/70 font-light leading-relaxed">
+                    Speak directly with our customer support team for urgent reservations or immediate showtime queries.
                   </p>
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSubmitted(false);
-                        setFormData({
-                          name: '',
-                          email: '',
-                          phone: '',
-                          department: 'Ticketing & Booking Support',
-                          bookingNumber: '',
-                          message: ''
-                        });
-                      }}
-                      className="px-6 py-2.5 bg-ticket-burgundy text-white text-xs font-semibold rounded-xl hover:bg-ticket-burgundy/90 transition-all"
-                    >
-                      Send Another Message
-                    </button>
-                  </div>
                 </div>
-              ) : (
-                <form onSubmit={handleSubmit} className="space-y-6">
 
-                  {errorMsg && (
-                    <div className="p-4 bg-red-50 border border-red-200 rounded-xl flex items-start gap-3 text-red-800 text-xs">
-                      <AlertCircle size={16} className="shrink-0 mt-0.5" />
-                      <div>
-                        <p className="font-medium">{errorMsg}</p>
-                        <a href={mailtoUrl} className="underline font-semibold block mt-1">
-                          Click here to send an email directly &rarr;
-                        </a>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-ticket-charcoal uppercase tracking-wider">
-                        Full Name <span className="text-ticket-burgundy">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        name="name"
-                        value={formData.name}
-                        onChange={handleChange}
-                        required
-                        placeholder="e.g. Fatima Al-Mansoor"
-                        className="w-full px-4 py-3 bg-ticket-ivory/40 border border-ticket-beige rounded-xl text-xs sm:text-sm focus:outline-none focus:border-ticket-burgundy focus:ring-1 focus:ring-ticket-burgundy transition-all"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-ticket-charcoal uppercase tracking-wider">
-                        Email Address <span className="text-ticket-burgundy">*</span>
-                      </label>
-                      <input
-                        type="email"
-                        name="email"
-                        value={formData.email}
-                        onChange={handleChange}
-                        required
-                        placeholder="fatima@example.ae"
-                        className="w-full px-4 py-3 bg-ticket-ivory/40 border border-ticket-beige rounded-xl text-xs sm:text-sm focus:outline-none focus:border-ticket-burgundy focus:ring-1 focus:ring-ticket-burgundy transition-all"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-ticket-charcoal uppercase tracking-wider">
-                        Contact Phone
-                      </label>
-                      <input
-                        type="tel"
-                        name="phone"
-                        value={formData.phone}
-                        onChange={handleChange}
-                        placeholder="+971 50 123 4567"
-                        className="w-full px-4 py-3 bg-ticket-ivory/40 border border-ticket-beige rounded-xl text-xs sm:text-sm focus:outline-none focus:border-ticket-burgundy focus:ring-1 focus:ring-ticket-burgundy transition-all"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-ticket-charcoal uppercase tracking-wider">
-                        Booking Reference # (If Applicable)
-                      </label>
-                      <input
-                        type="text"
-                        name="bookingNumber"
-                        value={formData.bookingNumber}
-                        onChange={handleChange}
-                        placeholder="e.g. TM-948210"
-                        className="w-full px-4 py-3 bg-ticket-ivory/40 border border-ticket-beige rounded-xl text-xs sm:text-sm focus:outline-none focus:border-ticket-burgundy focus:ring-1 focus:ring-ticket-burgundy transition-all font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-ticket-charcoal uppercase tracking-wider">
-                      Department / Query Type <span className="text-ticket-burgundy">*</span>
-                    </label>
-                    <select
-                      name="department"
-                      value={formData.department}
-                      onChange={handleChange}
-                      className="w-full px-4 py-3 bg-ticket-ivory/40 border border-ticket-beige rounded-xl text-xs sm:text-sm focus:outline-none focus:border-ticket-burgundy focus:ring-1 focus:ring-ticket-burgundy transition-all"
-                    >
-                      <option value="Ticketing & Booking Support">Ticketing & Booking Support</option>
-                      <option value="Refund & Cancellation Request">Refund & Cancellation Request</option>
-                      <option value="Event Organizer & Venue Inquiries">Event Organizer & Venue Inquiries</option>
-                      <option value="VIP & Corporate Reservations">VIP & Corporate Reservations</option>
-                      <option value="Press & Media Relations">Press & Media Relations</option>
-                      <option value="General Inquiries">General Inquiries</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-ticket-charcoal uppercase tracking-wider">
-                      Message <span className="text-ticket-burgundy">*</span>
-                    </label>
-                    <textarea
-                      name="message"
-                      rows={5}
-                      value={formData.message}
-                      onChange={handleChange}
-                      required
-                      placeholder="Please share the details of your inquiry..."
-                      className="w-full px-4 py-3 bg-ticket-ivory/40 border border-ticket-beige rounded-xl text-xs sm:text-sm focus:outline-none focus:border-ticket-burgundy focus:ring-1 focus:ring-ticket-burgundy transition-all resize-none"
-                    />
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
-                    <button
-                      type="submit"
-                      disabled={loading}
-                      className="w-full sm:w-auto px-8 py-3.5 bg-ticket-burgundy text-white font-semibold text-xs tracking-wider uppercase rounded-xl hover:bg-ticket-burgundy/90 disabled:opacity-50 transition-all flex items-center justify-center gap-2 shadow-md"
-                    >
-                      {loading ? (
-                        <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      ) : (
-                        <>
-                          <span>Submit Message</span>
-                          <Send size={14} />
-                        </>
-                      )}
-                    </button>
-
-                    <a
-                      href={mailtoUrl}
-                      className="text-xs text-ticket-charcoal/60 hover:text-ticket-burgundy underline flex items-center gap-1"
-                    >
-                      <span>Or send email directly</span>
-                      <ExternalLink size={12} />
-                    </a>
-                  </div>
-
-                </form>
-              )}
-            </div>
-
-            {/* Sidebar Column: Help & FAQs, Official Social Channels */}
-            <div className="lg:col-span-5 space-y-6">
-
-              {/* FAQ Quick Link */}
-              <div className="bg-ticket-white p-6 sm:p-8 rounded-3xl border border-ticket-beige/80 shadow-sm space-y-4">
-                <div className="w-10 h-10 rounded-xl bg-ticket-gold/15 text-ticket-gold flex items-center justify-center">
-                  <HelpCircle size={20} />
-                </div>
-                <h3 className="font-playfair text-xl font-bold text-ticket-charcoal">
-                  Frequently Asked Questions
-                </h3>
-                <p className="text-xs text-ticket-charcoal/70 leading-relaxed font-light">
-                  Find fast answers regarding booking confirmation, mobile QR codes, admission policies, and payment methods in our comprehensive knowledge center.
-                </p>
-                <div className="space-y-2 pt-2">
-                  <Link
-                    to="/faqs"
-                    className="flex items-center justify-between p-3 bg-ticket-ivory/50 rounded-xl border border-ticket-beige/70 hover:border-ticket-burgundy transition-all text-xs font-medium text-ticket-charcoal group"
-                  >
-                    <span>How do I present my digital QR code?</span>
-                    <ArrowRight size={14} className="text-ticket-burgundy group-hover:translate-x-1 transition-transform" />
-                  </Link>
-                  <Link
-                    to="/refund-policy"
-                    className="flex items-center justify-between p-3 bg-ticket-ivory/50 rounded-xl border border-ticket-beige/70 hover:border-ticket-burgundy transition-all text-xs font-medium text-ticket-charcoal group"
-                  >
-                    <span>What is the cancellation & refund policy?</span>
-                    <ArrowRight size={14} className="text-ticket-burgundy group-hover:translate-x-1 transition-transform" />
-                  </Link>
-                  <Link
-                    to="/faqs"
-                    className="flex items-center justify-between p-3 bg-ticket-ivory/50 rounded-xl border border-ticket-beige/70 hover:border-ticket-burgundy transition-all text-xs font-medium text-ticket-charcoal group"
-                  >
-                    <span>View all FAQs</span>
-                    <ArrowRight size={14} className="text-ticket-burgundy group-hover:translate-x-1 transition-transform" />
-                  </Link>
+                <div className="pt-2">
+                  <span className="text-xs uppercase font-semibold tracking-wider text-ticket-charcoal/50 block mb-1">
+                    Direct Phone Line
+                  </span>
+                  <p className="font-mono text-base sm:text-lg font-bold text-ticket-burgundy">
+                    {CONTACT_CONFIG.phoneDisplay}
+                  </p>
+                  <p className="text-[11px] text-ticket-charcoal/50 mt-1">
+                    Operating: {CONTACT_CONFIG.operatingHours.time}
+                  </p>
                 </div>
               </div>
 
-              {/* Official Social Media */}
-              <div className="bg-ticket-white p-6 sm:p-8 rounded-3xl border border-ticket-beige/80 shadow-sm space-y-4">
-                <h3 className="font-playfair text-xl font-bold text-ticket-charcoal">
-                  Official Channels
-                </h3>
-                <p className="text-xs text-ticket-charcoal/70 leading-relaxed font-light">
-                  Follow Ticket Mahal for real-time announcements, premiere updates, and exclusive presale codes:
-                </p>
-                <div className="grid grid-cols-3 gap-3 pt-1">
-                  <a
-                    href="https://instagram.com/ticketmahal"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex flex-col items-center justify-center p-3 rounded-xl bg-ticket-ivory/50 border border-ticket-beige hover:border-ticket-burgundy text-ticket-charcoal hover:text-ticket-burgundy transition-all text-xs font-medium"
-                  >
-                    <span className="font-bold">Instagram</span>
-                    <span className="text-[10px] text-ticket-charcoal/50">@ticketmahal</span>
-                  </a>
-                  <a
-                    href="https://facebook.com/ticketmahal"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex flex-col items-center justify-center p-3 rounded-xl bg-ticket-ivory/50 border border-ticket-beige hover:border-ticket-burgundy text-ticket-charcoal hover:text-ticket-burgundy transition-all text-xs font-medium"
-                  >
-                    <span className="font-bold">Facebook</span>
-                    <span className="text-[10px] text-ticket-charcoal/50">ticketmahal</span>
-                  </a>
-                  <a
-                    href="https://x.com/ticketmahal"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex flex-col items-center justify-center p-3 rounded-xl bg-ticket-ivory/50 border border-ticket-beige hover:border-ticket-burgundy text-ticket-charcoal hover:text-ticket-burgundy transition-all text-xs font-medium"
-                  >
-                    <span className="font-bold">X (Twitter)</span>
-                    <span className="text-[10px] text-ticket-charcoal/50">@ticketmahal</span>
-                  </a>
+              <div className="pt-8">
+                <a
+                  href={CONTACT_CONFIG.phoneTel}
+                  className="w-full py-3.5 px-6 bg-ticket-burgundy text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-ticket-burgundy/90 transition-all duration-200 shadow-md flex items-center justify-center gap-2 group-hover:shadow-lg"
+                >
+                  <Phone size={16} />
+                  <span>Call Us Now</span>
+                </a>
+              </div>
+            </motion.div>
+
+            {/* OPTION 2: EMAIL US */}
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.2 }}
+              className="bg-ticket-white rounded-3xl p-8 sm:p-10 border border-ticket-beige/90 shadow-sm hover:shadow-xl hover:border-ticket-gold/40 transition-all duration-300 flex flex-col justify-between group"
+            >
+              <div className="space-y-4">
+                <div className="w-14 h-14 rounded-2xl bg-ticket-gold/15 text-ticket-gold flex items-center justify-center group-hover:scale-105 group-hover:bg-ticket-gold group-hover:text-ticket-charcoal transition-all duration-300">
+                  <Mail size={26} />
+                </div>
+
+                <div className="space-y-2">
+                  <h2 className="font-playfair text-2xl font-bold text-ticket-charcoal">
+                    Email Us
+                  </h2>
+                  <p className="text-sm text-ticket-charcoal/70 font-light leading-relaxed">
+                    Get assistance with bookings, tickets, invoice receipts, and general inquiries from our concierge.
+                  </p>
+                </div>
+
+                <div className="pt-2">
+                  <span className="text-xs uppercase font-semibold tracking-wider text-ticket-charcoal/50 block mb-1">
+                    Verified Support Email
+                  </span>
+                  <p className="font-mono text-sm sm:text-base font-bold text-ticket-charcoal truncate">
+                    {CONTACT_CONFIG.supportEmail}
+                  </p>
+                  <p className="text-[11px] text-ticket-charcoal/50 mt-1">
+                    Responses delivered within 2 hours
+                  </p>
                 </div>
               </div>
 
-            </div>
+              <div className="pt-8">
+                <a
+                  href={CONTACT_CONFIG.supportEmailMailto}
+                  className="w-full py-3.5 px-6 bg-ticket-charcoal text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-ticket-burgundy transition-all duration-200 shadow-md flex items-center justify-center gap-2 group-hover:shadow-lg"
+                >
+                  <Mail size={16} />
+                  <span>Email Our Support</span>
+                </a>
+              </div>
+            </motion.div>
+
+            {/* OPTION 3: WHATSAPP US */}
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.3 }}
+              className="bg-ticket-white rounded-3xl p-8 sm:p-10 border border-ticket-beige/90 shadow-sm hover:shadow-xl hover:border-emerald-300 transition-all duration-300 flex flex-col justify-between group"
+            >
+              <div className="space-y-4">
+                <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center group-hover:scale-105 group-hover:bg-emerald-600 group-hover:text-white transition-all duration-300">
+                  <MessageCircle size={26} />
+                </div>
+
+                <div className="space-y-2">
+                  <h2 className="font-playfair text-2xl font-bold text-ticket-charcoal">
+                    WhatsApp Us
+                  </h2>
+                  <p className="text-sm text-ticket-charcoal/70 font-light leading-relaxed">
+                    Connect with our support team directly via WhatsApp for quick questions and instant digital ticket links.
+                  </p>
+                </div>
+
+                <div className="pt-2">
+                  <span className="text-xs uppercase font-semibold tracking-wider text-ticket-charcoal/50 block mb-1">
+                    Official WhatsApp
+                  </span>
+                  <p className="font-mono text-base sm:text-lg font-bold text-emerald-700">
+                    {CONTACT_CONFIG.whatsAppDisplay}
+                  </p>
+                  <p className="text-[11px] text-ticket-charcoal/50 mt-1">
+                    Prefilled support chat available 7 days a week
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-8">
+                <a
+                  href={CONTACT_CONFIG.whatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-3.5 px-6 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold rounded-xl transition-all duration-200 shadow-md flex items-center justify-center gap-2 group-hover:shadow-lg"
+                >
+                  <MessageCircle size={16} />
+                  <span>Chat on WhatsApp</span>
+                  <ExternalLink size={14} className="opacity-75" />
+                </a>
+              </div>
+            </motion.div>
 
           </div>
         </div>
 
+        {/* OFFICE ADDRESS & OPERATING HOURS */}
+        <div className="max-w-7xl mx-auto px-6 mb-16">
+          <div className="bg-ticket-white rounded-3xl border border-ticket-beige/80 p-8 sm:p-12 shadow-sm grid grid-cols-1 lg:grid-cols-2 gap-8 items-center text-left">
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 text-ticket-burgundy">
+                <MapPin size={22} />
+                <span className="text-xs uppercase font-bold tracking-widest">
+                  Executive Headquarters
+                </span>
+              </div>
+              <h3 className="font-playfair text-2xl sm:text-3xl font-bold text-ticket-charcoal">
+                Ticket Mahal Downtown Dubai
+              </h3>
+              <p className="text-sm text-ticket-charcoal/75 font-light leading-relaxed">
+                {CONTACT_CONFIG.office.fullAddress}
+              </p>
+              <div className="pt-2 flex items-center gap-2 text-xs font-semibold text-ticket-burgundy">
+                <ShieldCheck size={16} />
+                <span>Licensed Online Ticketing & Entertainment Platform in the UAE</span>
+              </div>
+            </div>
+
+            <div className="border-t lg:border-t-0 lg:border-l border-ticket-beige/80 pt-6 lg:pt-0 lg:pl-10 space-y-4">
+              <div className="flex items-center gap-2 text-ticket-gold">
+                <Clock size={22} />
+                <span className="text-xs uppercase font-bold tracking-widest text-ticket-charcoal">
+                  Concierge Operating Hours
+                </span>
+              </div>
+              <div className="space-y-2">
+                <div className="flex justify-between items-center text-sm border-b border-ticket-beige/40 pb-2">
+                  <span className="text-ticket-charcoal/70">Monday – Sunday:</span>
+                  <span className="font-semibold text-ticket-charcoal">{CONTACT_CONFIG.operatingHours.time}</span>
+                </div>
+                <div className="flex justify-between items-center text-sm border-b border-ticket-beige/40 pb-2">
+                  <span className="text-ticket-charcoal/70">Digital Ticket Access:</span>
+                  <span className="font-semibold text-emerald-700">24 / 7 Automated Delivery</span>
+                </div>
+                <div className="flex justify-between items-center text-sm pt-1">
+                  <span className="text-ticket-charcoal/70">Average Response Time:</span>
+                  <span className="font-medium text-ticket-charcoal/80">Under 2 Hours</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* FREQUENTLY ASKED QUESTIONS QUICK NAVIGATION */}
+        <div className="max-w-7xl mx-auto px-6">
+          <div className="bg-[#FAF6EE] rounded-3xl border border-ticket-gold/30 p-8 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-6 text-left">
+            <div className="space-y-2 max-w-xl">
+              <div className="flex items-center gap-2 text-ticket-burgundy">
+                <HelpCircle size={20} />
+                <span className="text-xs uppercase font-bold tracking-wider">Common Questions</span>
+              </div>
+              <h3 className="font-playfair text-xl sm:text-2xl font-bold text-ticket-charcoal">
+                Looking for Quick Answers?
+              </h3>
+              <p className="text-xs sm:text-sm text-ticket-charcoal/70 font-light leading-relaxed">
+                Check our Knowledge Base for immediate answers regarding digital QR code access, seat reservation hold times, age ratings, and refund policies.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <Link
+                to="/faqs"
+                className="px-6 py-3 bg-ticket-burgundy text-white text-xs font-semibold rounded-xl hover:bg-ticket-burgundy/90 transition-all flex items-center gap-2 shadow-sm"
+              >
+                <span>Browse FAQs</span>
+                <ArrowRight size={14} />
+              </Link>
+              <Link
+                to="/refund-policy"
+                className="px-6 py-3 bg-ticket-white text-ticket-charcoal border border-ticket-beige text-xs font-semibold rounded-xl hover:border-ticket-gold transition-all flex items-center gap-2 shadow-sm"
+              >
+                <span>Refund Policy</span>
+              </Link>
+            </div>
+          </div>
+        </div>
       </main>
 
       <Footer />

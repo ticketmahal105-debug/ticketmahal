@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, MapPin, Calendar, Clock, User, Download, Mail, Phone } from 'lucide-react';
+import { ArrowLeft, MapPin, Calendar, Clock, User, Download, Mail, Phone, MessageCircle } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { CONTACT_CONFIG } from '../config/contactConfig';
 import { getBookingByNumber, getBookingTickets } from '../services/bookingsService';
 import Navbar from '../components/Navbar';
 import BookingStatusBadge from '../components/bookings/BookingStatusBadge';
@@ -172,6 +173,23 @@ const BookingDetailsPage = () => {
             <button disabled className="w-full flex items-center justify-center gap-2 py-3 bg-ticket-white border border-ticket-beige rounded-2xl text-sm font-medium text-ticket-charcoal/50 hover:bg-ivory hover:text-ticket-charcoal transition-colors cursor-not-allowed" title="Coming soon">
               <Download size={16} /> Download Receipt
             </button>
+
+            {/* Support Concierge */}
+            <div className="bg-ticket-white border border-ticket-beige/70 rounded-2xl p-5 shadow-sm space-y-2 text-xs">
+              <h4 className="font-playfair text-base font-semibold text-ticket-charcoal">Need Assistance?</h4>
+              <p className="text-ticket-charcoal/65 font-light">Our concierge is here to assist with your booking.</p>
+              <div className="pt-2 flex flex-col gap-2 font-medium">
+                <a href={CONTACT_CONFIG.phoneTel} className="flex items-center gap-2 text-ticket-burgundy hover:underline">
+                  <Phone size={14} /> <span>{CONTACT_CONFIG.phoneCleanDisplay}</span>
+                </a>
+                <a href={CONTACT_CONFIG.supportEmailMailto} className="flex items-center gap-2 text-ticket-burgundy hover:underline">
+                  <Mail size={14} /> <span>{CONTACT_CONFIG.supportEmail}</span>
+                </a>
+                <a href={CONTACT_CONFIG.whatsAppUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 text-emerald-700 hover:underline">
+                  <MessageCircle size={14} /> <span>Chat on WhatsApp</span>
+                </a>
+              </div>
+            </div>
 
           </div>
 

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ShieldCheck, CreditCard, Globe, Share2 } from 'lucide-react';
+import { CONTACT_CONFIG } from '../config/contactConfig';
 
 const Footer = () => {
   return (
@@ -36,7 +37,7 @@ const Footer = () => {
             {/* Social Links */}
             <div className="flex items-center gap-3 pt-1">
               <a 
-                href="https://instagram.com/ticketmahal" 
+                href={CONTACT_CONFIG.socialMedia.instagram.url} 
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Instagram"
@@ -49,7 +50,7 @@ const Footer = () => {
                 </svg>
               </a>
               <a 
-                href="https://facebook.com/ticketmahal" 
+                href={CONTACT_CONFIG.socialMedia.facebook.url} 
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Facebook"
@@ -58,7 +59,7 @@ const Footer = () => {
                 f
               </a>
               <a 
-                href="https://x.com/ticketmahal" 
+                href={CONTACT_CONFIG.socialMedia.twitter.url} 
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Twitter"
@@ -69,9 +70,9 @@ const Footer = () => {
               <button 
                 onClick={() => {
                   if (navigator.share) {
-                    navigator.share({ title: 'Ticket Mahal', url: 'https://ticketmahal.com' }).catch(() => {});
+                    navigator.share({ title: 'Ticket Mahal', url: CONTACT_CONFIG.domain }).catch(() => {});
                   } else {
-                    navigator.clipboard.writeText('https://ticketmahal.com');
+                    navigator.clipboard.writeText(CONTACT_CONFIG.domain);
                   }
                 }}
                 aria-label="Share"
@@ -118,11 +119,8 @@ const Footer = () => {
               Ticket Mahal
             </h4>
             <ul className="space-y-2.5 text-xs sm:text-sm text-ticket-charcoal/80 font-normal">
-              <li><Link to="/about" className="hover:text-ticket-burgundy transition-colors">About Us</Link></li>
               <li><Link to="/venues" className="hover:text-ticket-burgundy transition-colors">Venues & Partners</Link></li>
               <li><Link to="/become-an-organizer" className="hover:text-ticket-burgundy transition-colors">List Your Event</Link></li>
-              <li><Link to="/careers" className="hover:text-ticket-burgundy transition-colors">Careers</Link></li>
-              <li><Link to="/press" className="hover:text-ticket-burgundy transition-colors">Press & Media</Link></li>
               <li><Link to="/contact" className="hover:text-ticket-burgundy transition-colors">Contact Us</Link></li>
             </ul>
           </div>

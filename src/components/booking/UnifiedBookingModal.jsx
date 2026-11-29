@@ -5,7 +5,7 @@ import {
   User, Mail, Phone, Lock, ArrowLeft, Ticket, Calendar, MapPin, 
   Sparkles, Download, CheckCircle2 
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { createSeatHold, getSeatStatus, releaseSeatHold } from '../../services/seatHoldService';
 import { createDemoBooking } from '../../services/ngeniusService';
@@ -1045,6 +1045,13 @@ export default function UnifiedBookingModal({
                   <ShieldCheck size={18} />
                   {isProcessingBooking ? 'Confirming your booking...' : 'Complete Demo Booking (Pay AED ' + totalAmount + ')'}
                 </button>
+
+                <p className="text-[11px] text-neutral-500 text-center leading-relaxed">
+                  By confirming, you agree to Ticket Mahal's{' '}
+                  <Link to="/terms" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Terms & Conditions</Link>,{' '}
+                  <Link to="/privacy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Privacy Policy</Link>, and{' '}
+                  <Link to="/refund-policy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Refund Policy</Link>.
+                </p>
               </div>
 
             </div>

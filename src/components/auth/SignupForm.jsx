@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import PasswordField from './PasswordField';
 import AuthMessage from './AuthMessage';
@@ -203,7 +204,7 @@ const SignupForm = ({ onSwitchToLogin }) => {
             className="mt-1 w-4 h-4 rounded border-ticket-beige text-ticket-burgundy focus:ring-ticket-gold focus:ring-offset-0 cursor-pointer shrink-0" 
           />
           <span className="text-xs text-ticket-charcoal/70 group-hover:text-ticket-charcoal transition-colors leading-snug">
-            I agree to the <a href="#terms" className="text-ticket-burgundy hover:underline">Terms & Conditions</a> and <a href="#privacy" className="text-ticket-burgundy hover:underline">Privacy Policy</a>
+            I agree to the <Link to="/terms" target="_blank" className="text-ticket-burgundy hover:underline font-medium">Terms & Conditions</Link> and <Link to="/privacy" target="_blank" className="text-ticket-burgundy hover:underline font-medium">Privacy Policy</Link>
           </span>
         </label>
 

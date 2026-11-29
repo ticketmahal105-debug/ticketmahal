@@ -34,6 +34,7 @@ import FaqsPage from './pages/FaqsPage';
 import NotFoundPage from './pages/NotFoundPage';
 import TermsPage from './pages/TermsPage';
 import PrivacyPage from './pages/PrivacyPage';
+import RefundPolicyPage from './pages/RefundPolicyPage';
 import PaymentCallbackPage from './pages/PaymentCallbackPage';
 import ViewTicketPage from './pages/ViewTicketPage';
 import TicketVerificationPage from './pages/TicketVerificationPage';
@@ -148,10 +149,18 @@ function App() {
           <Route path="/organizers" element={<OrganizersPage />} />
           <Route path="/become-an-organizer" element={<OrganizersPage />} />
           <Route path="/about" element={<AboutPage />} />
+          <Route path="/about-us" element={<AboutPage />} />
+          <Route path="/careers" element={<AboutPage />} />
+          <Route path="/press" element={<AboutPage />} />
           <Route path="/contact" element={<ContactPage />} />
+          <Route path="/contact-us" element={<ContactPage />} />
           <Route path="/faqs" element={<FaqsPage />} />
           <Route path="/terms" element={<TermsPage />} />
+          <Route path="/terms-and-conditions" element={<TermsPage />} />
           <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/privacy-policy" element={<PrivacyPage />} />
+          <Route path="/refund-policy" element={<RefundPolicyPage />} />
+          <Route path="/refunds" element={<RefundPolicyPage />} />
           <Route path="/payment/callback" element={<PaymentCallbackPage />} />
           <Route path="/category/:categorySlug" element={<CategoryPage />} />
           <Route path="/categories" element={<CategoryPage />} />

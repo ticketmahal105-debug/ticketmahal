@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
@@ -90,9 +91,9 @@ const ProfilePage = () => {
               <div className="mt-4 text-center p-8 border border-dashed border-ticket-beige/80 rounded-2xl bg-ivory/50">
                 <p className="font-playfair text-xl text-ticket-charcoal font-semibold mb-2">No tickets yet</p>
                 <p className="text-ticket-charcoal/60 text-sm mb-6">Your booked event tickets will appear here.</p>
-                <a href="/" className="px-6 py-2.5 bg-ticket-burgundy text-ticket-white text-sm font-medium rounded-full shadow-sm hover:bg-ticket-charcoal hover:text-white transition-all duration-300">
+                <Link to="/events" className="px-6 py-2.5 bg-ticket-burgundy text-ticket-white text-sm font-medium rounded-full shadow-sm hover:bg-ticket-charcoal hover:text-white transition-all duration-300 inline-block">
                   Explore Events
-                </a>
+                </Link>
               </div>
 
             </div>

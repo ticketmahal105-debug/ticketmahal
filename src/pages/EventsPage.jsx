@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useLocation, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Search, MapPin, Calendar, ArrowUpRight, SlidersHorizontal, X } from 'lucide-react';
+import { Search, MapPin, Calendar, Clock, ArrowUpRight, SlidersHorizontal, X } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import WishlistButton from '../components/wishlist/WishlistButton';

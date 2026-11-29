@@ -106,7 +106,7 @@ const Footer = () => {
               <li><Link to="/faqs" className="hover:text-ticket-burgundy transition-colors">How to Book Tickets</Link></li>
               <li><Link to="/contact" className="hover:text-ticket-burgundy transition-colors">Customer Support</Link></li>
               <li><Link to="/faqs" className="hover:text-ticket-burgundy transition-colors">Frequently Asked Questions</Link></li>
-              <li><Link to="/terms" className="hover:text-ticket-burgundy transition-colors">Refund & Cancellation</Link></li>
+              <li><Link to="/refund-policy" className="hover:text-ticket-burgundy transition-colors">Refund & Cancellation</Link></li>
               <li><Link to="/terms" className="hover:text-ticket-burgundy transition-colors">Terms of Service</Link></li>
               <li><Link to="/privacy" className="hover:text-ticket-burgundy transition-colors">Privacy Policy</Link></li>
             </ul>
@@ -121,8 +121,8 @@ const Footer = () => {
               <li><Link to="/about" className="hover:text-ticket-burgundy transition-colors">About Us</Link></li>
               <li><Link to="/venues" className="hover:text-ticket-burgundy transition-colors">Venues & Partners</Link></li>
               <li><Link to="/become-an-organizer" className="hover:text-ticket-burgundy transition-colors">List Your Event</Link></li>
-              <li><Link to="/about" className="hover:text-ticket-burgundy transition-colors">Careers</Link></li>
-              <li><Link to="/about" className="hover:text-ticket-burgundy transition-colors">Press & Media</Link></li>
+              <li><Link to="/careers" className="hover:text-ticket-burgundy transition-colors">Careers</Link></li>
+              <li><Link to="/press" className="hover:text-ticket-burgundy transition-colors">Press & Media</Link></li>
               <li><Link to="/contact" className="hover:text-ticket-burgundy transition-colors">Contact Us</Link></li>
             </ul>
           </div>

@@ -474,12 +474,18 @@ export default function ViewTicketPage() {
                   </li>
                 </ul>
 
-                <div className="pt-2 text-[11px]">
+                <div className="pt-2 text-[11px] flex flex-wrap items-center gap-4">
                   <Link
                     to="/terms"
                     className="text-[#7A1F2B] hover:underline font-semibold"
                   >
-                    View Ticket Mahal Terms & Conditions &rarr;
+                    Terms & Conditions &rarr;
+                  </Link>
+                  <Link
+                    to="/refund-policy"
+                    className="text-[#7A1F2B] hover:underline font-semibold"
+                  >
+                    Refund & Cancellation Policy &rarr;
                   </Link>
                 </div>
               </div>

@@ -2,11 +2,14 @@ import { useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Phone, Mail, MessageCircle, MapPin, Clock, ArrowRight, ShieldCheck, HelpCircle, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { CONTACT_CONFIG } from '../config/contactConfig';
 
 export default function ContactPage() {
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
   useEffect(() => {
     document.title = 'Contact Us — Customer Concierge & Support | Ticket Mahal';
     window.scrollTo(0, 0);
@@ -35,15 +38,15 @@ export default function ContactPage() {
           >
             <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-ticket-burgundy/10 border border-ticket-burgundy/20 text-ticket-burgundy text-xs font-semibold tracking-wider uppercase">
               <span className="w-1.5 h-1.5 rounded-full bg-ticket-burgundy animate-pulse" />
-              Ticket Mahal Concierge Care
+              {t('contact.badge')}
             </div>
 
             <h1 className="font-playfair text-4xl sm:text-5xl md:text-6xl font-extrabold text-ticket-charcoal tracking-tight">
-              We're Here to Help
+              {t('contact.title')}
             </h1>
 
             <p className="text-base sm:text-lg text-ticket-charcoal/70 font-light leading-relaxed max-w-2xl mx-auto">
-              Whether you have a question about your booking, need assistance with your tickets, or want to know more about an upcoming event, we're here to help.
+              {t('contact.subtitle')}
             </p>
           </motion.div>
         </div>
@@ -66,22 +69,22 @@ export default function ContactPage() {
 
                 <div className="space-y-2">
                   <h2 className="font-playfair text-2xl font-bold text-ticket-charcoal">
-                    Call Us
+                    {t('contact.callUs')}
                   </h2>
                   <p className="text-sm text-ticket-charcoal/70 font-light leading-relaxed">
-                    Speak directly with our customer support team for urgent reservations or immediate showtime queries.
+                    {t('contact.callUsDesc')}
                   </p>
                 </div>
 
                 <div className="pt-2">
                   <span className="text-xs uppercase font-semibold tracking-wider text-ticket-charcoal/50 block mb-1">
-                    Direct Phone Line
+                    {isRtl ? 'رقم الهاتف المباشر' : 'Direct Phone Line'}
                   </span>
-                  <p className="font-mono text-base sm:text-lg font-bold text-ticket-burgundy">
+                  <p className="font-mono text-base sm:text-lg font-bold text-ticket-burgundy ltr-lock" dir="ltr">
                     {CONTACT_CONFIG.phoneDisplay}
                   </p>
                   <p className="text-[11px] text-ticket-charcoal/50 mt-1">
-                    Operating: {CONTACT_CONFIG.operatingHours.time}
+                    {isRtl ? 'ساعات العمل: ' : 'Operating: '}{CONTACT_CONFIG.operatingHours.time}
                   </p>
                 </div>
               </div>
@@ -92,7 +95,7 @@ export default function ContactPage() {
                   className="w-full py-3.5 px-6 bg-ticket-burgundy text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-ticket-burgundy/90 transition-all duration-200 shadow-md flex items-center justify-center gap-2 group-hover:shadow-lg"
                 >
                   <Phone size={16} />
-                  <span>Call Us Now</span>
+                  <span>{t('contact.callUsAction')}</span>
                 </a>
               </div>
             </motion.div>
@@ -111,22 +114,22 @@ export default function ContactPage() {
 
                 <div className="space-y-2">
                   <h2 className="font-playfair text-2xl font-bold text-ticket-charcoal">
-                    Email Us
+                    {t('contact.emailUs')}
                   </h2>
                   <p className="text-sm text-ticket-charcoal/70 font-light leading-relaxed">
-                    Get assistance with bookings, tickets, invoice receipts, and general inquiries from our concierge.
+                    {t('contact.emailUsDesc')}
                   </p>
                 </div>
 
                 <div className="pt-2">
                   <span className="text-xs uppercase font-semibold tracking-wider text-ticket-charcoal/50 block mb-1">
-                    Verified Support Email
+                    {isRtl ? 'البريد الإلكتروني المعتمد' : 'Verified Support Email'}
                   </span>
-                  <p className="font-mono text-sm sm:text-base font-bold text-ticket-charcoal truncate">
+                  <p className="font-mono text-sm sm:text-base font-bold text-ticket-charcoal truncate ltr-lock" dir="ltr">
                     {CONTACT_CONFIG.supportEmail}
                   </p>
                   <p className="text-[11px] text-ticket-charcoal/50 mt-1">
-                    Responses delivered within 2 hours
+                    {t('contact.responseTarget')}
                   </p>
                 </div>
               </div>
@@ -137,7 +140,7 @@ export default function ContactPage() {
                   className="w-full py-3.5 px-6 bg-ticket-charcoal text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-ticket-burgundy transition-all duration-200 shadow-md flex items-center justify-center gap-2 group-hover:shadow-lg"
                 >
                   <Mail size={16} />
-                  <span>Email Our Support</span>
+                  <span>{t('contact.emailUsAction')}</span>
                 </a>
               </div>
             </motion.div>
@@ -156,22 +159,22 @@ export default function ContactPage() {
 
                 <div className="space-y-2">
                   <h2 className="font-playfair text-2xl font-bold text-ticket-charcoal">
-                    WhatsApp Us
+                    {t('contact.whatsAppUs')}
                   </h2>
                   <p className="text-sm text-ticket-charcoal/70 font-light leading-relaxed">
-                    Connect with our support team directly via WhatsApp for quick questions and instant digital ticket links.
+                    {t('contact.whatsAppUsDesc')}
                   </p>
                 </div>
 
                 <div className="pt-2">
                   <span className="text-xs uppercase font-semibold tracking-wider text-ticket-charcoal/50 block mb-1">
-                    Official WhatsApp
+                    {isRtl ? 'واتساب الرسمي' : 'Official WhatsApp'}
                   </span>
-                  <p className="font-mono text-base sm:text-lg font-bold text-emerald-700">
+                  <p className="font-mono text-base sm:text-lg font-bold text-emerald-700 ltr-lock" dir="ltr">
                     {CONTACT_CONFIG.whatsAppDisplay}
                   </p>
                   <p className="text-[11px] text-ticket-charcoal/50 mt-1">
-                    Prefilled support chat available 7 days a week
+                    {isRtl ? 'دعم فوري متاح 7 أيام في الأسبوع' : 'Prefilled support chat available 7 days a week'}
                   </p>
                 </div>
               </div>
@@ -181,11 +184,10 @@ export default function ContactPage() {
                   href={CONTACT_CONFIG.whatsAppUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full py-3.5 px-6 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold rounded-xl transition-all duration-200 shadow-md flex items-center justify-center gap-2 group-hover:shadow-lg"
+                  className="w-full py-3.5 px-6 bg-emerald-700 text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-emerald-800 transition-all duration-200 shadow-md flex items-center justify-center gap-2 group-hover:shadow-lg"
                 >
                   <MessageCircle size={16} />
-                  <span>Chat on WhatsApp</span>
-                  <ExternalLink size={14} className="opacity-75" />
+                  <span>{t('contact.whatsAppUsAction')}</span>
                 </a>
               </div>
             </motion.div>

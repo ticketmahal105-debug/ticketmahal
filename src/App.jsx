@@ -39,6 +39,7 @@ import PaymentCallbackPage from './pages/PaymentCallbackPage';
 import ViewTicketPage from './pages/ViewTicketPage';
 import TicketVerificationPage from './pages/TicketVerificationPage';
 import { WishlistProvider } from './context/WishlistContext';
+import { CurrencyProvider } from './context/CurrencyContext';
 import AdminRoute from './routes/AdminRoute';
 import AdminLayout from './admin/layouts/AdminLayout';
 import AdminDashboard from './admin/pages/AdminDashboard';
@@ -139,7 +140,8 @@ function App() {
   return (
     <AuthProvider>
       <WishlistProvider>
-        <BrowserRouter>
+        <CurrencyProvider>
+          <BrowserRouter>
           <AuthCallbackHandler />
           <Routes>
           <Route path="/" element={<Home />} />
@@ -265,6 +267,7 @@ function App() {
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </BrowserRouter>
+        </CurrencyProvider>
       </WishlistProvider>
     </AuthProvider>
   );

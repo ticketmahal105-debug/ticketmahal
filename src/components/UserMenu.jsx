@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
 import { useWishlist } from '../hooks/useWishlist';
 import { User, Ticket, Calendar, Heart, LogOut, ChevronDown, ShieldAlert } from 'lucide-react';
@@ -7,6 +8,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 
 const UserMenu = () => {
+  const { t } = useTranslation();
   const { user, signOut } = useAuth();
   const { wishlistCount } = useWishlist();
   const navigate = useNavigate();
@@ -108,36 +110,36 @@ const UserMenu = () => {
               {isAdmin && (
                 <button 
                   onClick={() => { setIsOpen(false); navigate('/admin'); }}
-                  className="w-full text-left px-4 py-2.5 text-sm text-ticket-burgundy hover:bg-ticket-burgundy/10 transition-colors flex items-center gap-3 font-semibold border-b border-beige/30"
+                  className="w-full text-left rtl:text-right px-4 py-2.5 text-sm text-ticket-burgundy hover:bg-ticket-burgundy/10 transition-colors flex items-center gap-3 font-semibold border-b border-beige/30"
                 >
-                  <ShieldAlert size={16} /> Admin Panel
+                  <ShieldAlert size={16} /> {t('nav.admin')}
                 </button>
               )}
               <button 
                 onClick={() => { setIsOpen(false); navigate('/profile'); }}
-                className="w-full text-left px-4 py-2.5 text-sm text-ticket-charcoal/70 hover:text-ticket-charcoal hover:bg-ivory transition-colors flex items-center gap-3"
+                className="w-full text-left rtl:text-right px-4 py-2.5 text-sm text-ticket-charcoal/70 hover:text-ticket-charcoal hover:bg-ivory transition-colors flex items-center gap-3"
               >
-                <User size={16} className="text-ticket-charcoal/40" /> My Profile
+                <User size={16} className="text-ticket-charcoal/40" /> {t('nav.profile')}
               </button>
               <button 
                 onClick={() => { setIsOpen(false); navigate('/my-tickets'); }}
-                className="w-full text-left px-4 py-2.5 text-sm text-ticket-charcoal/70 hover:text-ticket-charcoal hover:bg-ivory transition-colors flex items-center gap-3"
+                className="w-full text-left rtl:text-right px-4 py-2.5 text-sm text-ticket-charcoal/70 hover:text-ticket-charcoal hover:bg-ivory transition-colors flex items-center gap-3"
               >
-                <Ticket size={16} className="text-ticket-charcoal/40" /> My Tickets
+                <Ticket size={16} className="text-ticket-charcoal/40" /> {t('nav.myTickets')}
               </button>
               <button 
                 onClick={() => { setIsOpen(false); navigate('/bookings'); }}
-                className="w-full text-left px-4 py-2.5 text-sm text-ticket-charcoal/70 hover:text-ticket-charcoal hover:bg-ivory transition-colors flex items-center gap-3"
+                className="w-full text-left rtl:text-right px-4 py-2.5 text-sm text-ticket-charcoal/70 hover:text-ticket-charcoal hover:bg-ivory transition-colors flex items-center gap-3"
               >
-                <Calendar size={16} className="text-ticket-charcoal/40" /> My Bookings
+                <Calendar size={16} className="text-ticket-charcoal/40" /> {t('nav.myBookings')}
               </button>
               <button 
                 onClick={() => { setIsOpen(false); navigate('/wishlist'); }}
-                className="w-full text-left px-4 py-2.5 text-sm text-ticket-charcoal/70 hover:text-ticket-charcoal hover:bg-ivory transition-colors flex items-center justify-between"
+                className="w-full text-left rtl:text-right px-4 py-2.5 text-sm text-ticket-charcoal/70 hover:text-ticket-charcoal hover:bg-ivory transition-colors flex items-center justify-between"
               >
                 <div className="flex items-center gap-3">
                   <Heart size={16} className="text-ticket-charcoal/40" />
-                  <span>Wishlist</span>
+                  <span>{t('nav.wishlist')}</span>
                 </div>
                 {wishlistCount > 0 && (
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#7A1F2B]/10 text-[#7A1F2B] border border-[#7A1F2B]/20">
@@ -151,9 +153,9 @@ const UserMenu = () => {
             <div className="border-t border-ticket-beige/40 py-1 mt-1">
               <button 
                 onClick={handleLogout}
-                className="w-full text-left px-4 py-2.5 text-sm text-red-600/80 hover:text-red-600 hover:bg-red-50/50 transition-colors flex items-center gap-3 font-medium"
+                className="w-full text-left rtl:text-right px-4 py-2.5 text-sm text-red-600/80 hover:text-red-600 hover:bg-red-50/50 transition-colors flex items-center gap-3 font-medium"
               >
-                <LogOut size={16} /> Logout
+                <LogOut size={16} /> {t('nav.signOut')}
               </button>
             </div>
           </motion.div>

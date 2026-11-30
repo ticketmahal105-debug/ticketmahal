@@ -1,10 +1,12 @@
 import { User, Ticket, Calendar, Heart, LogOut } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../hooks/useAuth';
 import { useWishlist } from '../../hooks/useWishlist';
 
 const ProfileSidebar = () => {
+  const { t } = useTranslation();
   const { signOut } = useAuth();
   const { wishlistCount } = useWishlist();
   const navigate = useNavigate();
@@ -16,10 +18,10 @@ const ProfileSidebar = () => {
   };
 
   const navItems = [
-    { label: 'My Profile', icon: <User size={18} />, path: '/profile' },
-    { label: 'My Tickets', icon: <Ticket size={18} />, path: '/my-tickets' },
-    { label: 'My Bookings', icon: <Calendar size={18} />, path: '/bookings' },
-    { label: 'Wishlist', icon: <Heart size={18} />, path: '/wishlist', count: wishlistCount },
+    { label: t('nav.profile'), icon: <User size={18} />, path: '/profile' },
+    { label: t('nav.myTickets'), icon: <Ticket size={18} />, path: '/my-tickets' },
+    { label: t('nav.myBookings'), icon: <Calendar size={18} />, path: '/bookings' },
+    { label: t('nav.wishlist'), icon: <Heart size={18} />, path: '/wishlist', count: wishlistCount },
   ];
 
   return (
@@ -58,7 +60,7 @@ const ProfileSidebar = () => {
         className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-medium text-red-600/80 hover:bg-red-50 hover:text-red-600 transition-all duration-300"
       >
         <LogOut size={18} />
-        Logout
+        {t('nav.signOut')}
       </button>
     </div>
   );

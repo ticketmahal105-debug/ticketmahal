@@ -1,6 +1,9 @@
 import { motion } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 
 const PromoBanner = () => {
+  const { i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
   return (
     <section className="bg-ticket-cream pb-12 px-6 md:px-12 flex justify-center items-center">
       <div className="max-w-7xl w-full mx-auto">
@@ -32,7 +35,7 @@ const PromoBanner = () => {
           {/* Center Text Slogan (Rephrased for Ticket Mahal) */}
           <div className="z-10 flex-1 text-center">
             <h3 className="text-base sm:text-lg md:text-xl lg:text-2xl font-extrabold text-[#FCD34D] tracking-wide leading-snug drop-shadow">
-              Your Gateway to Extraordinary Live Events & Shows!
+              {isRtl ? 'بوابتكم الحصرية لأروع الفعاليات الحية والعروض الاستثنائية!' : 'Your Gateway to Extraordinary Live Events & Shows!'}
             </h3>
           </div>
         </motion.div>

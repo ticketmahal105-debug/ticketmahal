@@ -1,8 +1,12 @@
 import { Link } from 'react-router-dom';
 import { ShieldCheck, CreditCard, Globe, Share2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { CONTACT_CONFIG } from '../config/contactConfig';
 
 const Footer = () => {
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
+
   return (
     <footer className="bg-[#EDE3D5] text-ticket-charcoal pt-10 md:pt-12 pb-10 border-t border-ticket-charcoal/15 relative overflow-hidden">
       
@@ -26,12 +30,12 @@ const Footer = () => {
               <img 
                 src="https://res.cloudinary.com/tejjggbw/image/upload/Untitled_design_-_2026-08-21T182953.259" 
                 alt="Ticket Mahal Logo" 
-                className="h-20 sm:h-24 md:h-28 w-auto object-contain"
+                className="h-20 sm:h-24 md:h-28 w-auto object-contain no-mirror"
               />
             </Link>
             
             <p className="text-xs text-ticket-charcoal/75 font-normal max-w-sm leading-relaxed">
-              Your premier digital gateway to extraordinary live events, concerts, theatre productions, and immersive experiences across the UAE.
+              {t('footer.tagline')}
             </p>
 
             {/* Social Links */}
@@ -86,42 +90,41 @@ const Footer = () => {
           {/* COL 2: DISCOVER */}
           <div className="space-y-4">
             <h4 className="text-xs font-bold uppercase tracking-widest text-ticket-burgundy">
-              Discover
+              {t('footer.discover')}
             </h4>
             <ul className="space-y-2.5 text-xs sm:text-sm text-ticket-charcoal/80 font-normal">
-              <li><Link to="/category/music" className="hover:text-ticket-burgundy transition-colors">Music & Concerts</Link></li>
-              <li><Link to="/events?category=Theatre" className="hover:text-ticket-burgundy transition-colors">Theatre & Shows</Link></li>
-              <li><Link to="/category/comedy" className="hover:text-ticket-burgundy transition-colors">Comedy & Stand-up</Link></li>
-              <li><Link to="/events?category=Attractions" className="hover:text-ticket-burgundy transition-colors">Experiences & Attractions</Link></li>
-              <li><Link to="/events?environment=outdoor" className="hover:text-ticket-burgundy transition-colors">Outdoor Experiences</Link></li>
-              <li><Link to="/events?sort=popular" className="hover:text-ticket-burgundy transition-colors">Trending Events</Link></li>
+              <li><Link to="/category/music" className="hover:text-ticket-burgundy transition-colors">{t('home.liveInRhythm')}</Link></li>
+              <li><Link to="/events?category=Theatre" className="hover:text-ticket-burgundy transition-colors">{t('home.theatreAndPlays')}</Link></li>
+              <li><Link to="/category/comedy" className="hover:text-ticket-burgundy transition-colors">{t('home.theLaughLounge')}</Link></li>
+              <li><Link to="/events?category=Attractions" className="hover:text-ticket-burgundy transition-colors">{t('home.experiences')}</Link></li>
+              <li><Link to="/events?sort=popular" className="hover:text-ticket-burgundy transition-colors">{t('home.popularEvents')}</Link></li>
             </ul>
           </div>
 
           {/* COL 3: HELP & SUPPORT */}
           <div className="space-y-4">
             <h4 className="text-xs font-bold uppercase tracking-widest text-ticket-burgundy">
-              Support & Help
+              {t('footer.support')}
             </h4>
             <ul className="space-y-2.5 text-xs sm:text-sm text-ticket-charcoal/80 font-normal">
-              <li><Link to="/faqs" className="hover:text-ticket-burgundy transition-colors">How to Book Tickets</Link></li>
-              <li><Link to="/contact" className="hover:text-ticket-burgundy transition-colors">Customer Support</Link></li>
-              <li><Link to="/faqs" className="hover:text-ticket-burgundy transition-colors">Frequently Asked Questions</Link></li>
-              <li><Link to="/refund-policy" className="hover:text-ticket-burgundy transition-colors">Refund & Cancellation</Link></li>
-              <li><Link to="/terms" className="hover:text-ticket-burgundy transition-colors">Terms of Service</Link></li>
-              <li><Link to="/privacy" className="hover:text-ticket-burgundy transition-colors">Privacy Policy</Link></li>
+              <li><Link to="/faqs" className="hover:text-ticket-burgundy transition-colors">{t('footer.howToBook')}</Link></li>
+              <li><Link to="/contact" className="hover:text-ticket-burgundy transition-colors">{t('footer.customerSupport')}</Link></li>
+              <li><Link to="/faqs" className="hover:text-ticket-burgundy transition-colors">{t('footer.faqs')}</Link></li>
+              <li><Link to="/refund-policy" className="hover:text-ticket-burgundy transition-colors">{t('footer.refundPolicy')}</Link></li>
+              <li><Link to="/terms" className="hover:text-ticket-burgundy transition-colors">{t('footer.terms')}</Link></li>
+              <li><Link to="/privacy" className="hover:text-ticket-burgundy transition-colors">{t('footer.privacy')}</Link></li>
             </ul>
           </div>
 
           {/* COL 4: ABOUT TICKET MAHAL */}
           <div className="space-y-4">
             <h4 className="text-xs font-bold uppercase tracking-widest text-ticket-burgundy">
-              Ticket Mahal
+              {t('footer.about')}
             </h4>
             <ul className="space-y-2.5 text-xs sm:text-sm text-ticket-charcoal/80 font-normal">
-              <li><Link to="/venues" className="hover:text-ticket-burgundy transition-colors">Venues & Partners</Link></li>
-              <li><Link to="/become-an-organizer" className="hover:text-ticket-burgundy transition-colors">List Your Event</Link></li>
-              <li><Link to="/contact" className="hover:text-ticket-burgundy transition-colors">Contact Us</Link></li>
+              <li><Link to="/venues" className="hover:text-ticket-burgundy transition-colors">{t('footer.venues')}</Link></li>
+              <li><Link to="/become-an-organizer" className="hover:text-ticket-burgundy transition-colors">{t('footer.listEvent')}</Link></li>
+              <li><Link to="/contact" className="hover:text-ticket-burgundy transition-colors">{t('footer.contactUs')}</Link></li>
             </ul>
           </div>
 
@@ -131,10 +134,10 @@ const Footer = () => {
         <div className="pt-8 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-ticket-charcoal/65">
           
           <div className="flex items-center gap-6">
-            <span>© 2026 Ticket Mahal. All rights reserved.</span>
+            <span>© 2026 Ticket Mahal. {t('footer.rights')}</span>
             <div className="hidden sm:flex items-center gap-1.5 text-ticket-charcoal/60">
               <Globe size={14} />
-              <span>United Arab Emirates</span>
+              <span>{t('footer.country')}</span>
             </div>
           </div>
 
@@ -142,12 +145,12 @@ const Footer = () => {
           <div className="flex items-center gap-4 text-ticket-charcoal/60">
             <div className="flex items-center gap-1">
               <ShieldCheck size={16} className="text-ticket-burgundy" />
-              <span>100% Verified Tickets</span>
+              <span>{t('footer.verifiedTickets')}</span>
             </div>
             <span>•</span>
             <div className="flex items-center gap-1">
               <CreditCard size={16} />
-              <span>Secure Checkout</span>
+              <span>{t('footer.secureCheckout')}</span>
             </div>
           </div>
 

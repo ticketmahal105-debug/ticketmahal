@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo } from 'react';
 import { useLocation, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Search, MapPin, Calendar, Clock, ArrowUpRight, SlidersHorizontal, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useCurrency } from '../context/CurrencyContext';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import WishlistButton from '../components/wishlist/WishlistButton';
@@ -22,6 +24,9 @@ const CATEGORIES = [
 const CITIES = ['All Cities', 'Dubai', 'Abu Dhabi', 'Sharjah'];
 
 export default function EventsPage() {
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
+  const { formatPrice } = useCurrency();
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   
@@ -400,10 +405,10 @@ export default function EventsPage() {
                   <div className="p-5 sm:p-6 pt-0 border-t border-ticket-beige/40 mt-4 flex items-center justify-between">
                     <div>
                       <span className="text-[10px] uppercase tracking-wider text-ticket-charcoal/40 font-semibold block">
-                        From
+                        {t('home.from')}
                       </span>
                       <span className="text-base font-bold text-ticket-burgundy">
-                        AED {event.startingPrice}
+                        {formatPrice(event.startingPrice)}
                       </span>
                     </div>
 
@@ -411,8 +416,8 @@ export default function EventsPage() {
                       to={`/events/${event.slug || event.id}`}
                       className="inline-flex items-center gap-2 px-5 py-2.5 bg-ticket-burgundy text-white text-xs font-semibold rounded-xl hover:bg-ticket-burgundy/90 transition-all duration-200 shadow-sm group/btn"
                     >
-                      <span>Book Tickets</span>
-                      <ArrowUpRight size={14} className="group-hover/btn:translate-x-0.5 group-hover/btn:-translate-y-0.5 transition-transform" />
+                      <span>{t('booking.selectTickets')}</span>
+                      <ArrowUpRight size={14} className={`group-hover/btn:translate-x-0.5 group-hover/btn:-translate-y-0.5 transition-transform ${isRtl ? 'rotate-[-90deg]' : ''}`} />
                     </Link>
                   </div>
                 </motion.div>

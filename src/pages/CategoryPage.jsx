@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Star, Clock, ChevronRight, Film, Search, Filter } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useCurrency } from '../context/CurrencyContext';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import NotFoundPage from './NotFoundPage';
@@ -36,6 +38,9 @@ function normalizeCategorySlug(slug) {
 }
 
 export default function CategoryPage() {
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
+  const { formatPrice } = useCurrency();
   const { categorySlug } = useParams();
   const normalizedSlug = categorySlug ? normalizeCategorySlug(categorySlug) : 'all';
   const isValidCategory = !categorySlug || normalizedSlug === 'all' || allCategoriesList.some(c => c.id === normalizedSlug);
@@ -185,9 +190,11 @@ export default function CategoryPage() {
                 {/* Action Row */}
                 <div className="flex items-center justify-between pt-2 border-t border-ticket-beige/40">
                   <div>
-                    <span className="text-[10px] text-ticket-charcoal/50 block font-semibold uppercase">Tickets From</span>
+                    <span className="text-[10px] text-ticket-charcoal/50 block font-semibold uppercase">
+                      {t('home.from')}
+                    </span>
                     <span className="font-playfair text-lg font-bold text-ticket-burgundy">
-                      {movie.startingPrice} {movie.currency}
+                      {formatPrice(movie.startingPrice)}
                     </span>
                   </div>
 
@@ -195,8 +202,8 @@ export default function CategoryPage() {
                     to={`/events/${movie.slug}`}
                     className="px-4 py-2 bg-ticket-ivory hover:bg-ticket-burgundy text-ticket-charcoal hover:text-white text-xs font-bold rounded-xl border border-ticket-beige transition-all duration-300 flex items-center gap-1.5 shadow-sm"
                   >
-                    <span>View Movie</span>
-                    <ChevronRight size={14} />
+                    <span>{t('home.viewDetails')}</span>
+                    <ChevronRight size={14} className={isRtl ? 'rotate-180' : ''} />
                   </Link>
                 </div>
               </div>

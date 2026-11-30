@@ -2,6 +2,8 @@ import { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Crown } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { useCurrency } from '../context/CurrencyContext';
 import WishlistButton from './wishlist/WishlistButton';
 import { dummyMovies } from '../data/dummyMovies';
 
@@ -14,6 +16,8 @@ const popularEventsList = dummyMovies.map((m, idx) => ({
 }));
 
 const PopularEvents = () => {
+  const { t } = useTranslation();
+  const { formatPrice } = useCurrency();
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
@@ -74,10 +78,10 @@ const PopularEvents = () => {
             </div>
 
             <h2 className="font-playfair text-3xl md:text-4xl text-[#292725] leading-tight">
-              Top Trending Events
+              {t('home.popularEvents')}
             </h2>
             <p className="text-xs md:text-sm text-[#77736D] mt-1.5 font-light">
-              Most requested and highest-rated experiences across the UAE.
+              {t('home.popularEventsSub')}
             </p>
           </div>
 
@@ -86,7 +90,7 @@ const PopularEvents = () => {
               to="/events?sort=popular"
               className="group flex items-center gap-1.5 text-sm font-medium text-[#292725] hover:text-[#7A1F2B] transition-colors"
             >
-              <span>View All Trending</span>
+              <span>{t('home.exploreShows')}</span>
               <motion.div
                 className="inline-block"
                 whileHover={{ x: 3, y: -3 }}
@@ -194,10 +198,10 @@ const PopularEvents = () => {
 
                   <div className="flex items-center justify-between pt-2 border-t border-[#EDE3D5]/60 text-xs">
                     <span className="text-[#292725]/60 font-light">
-                      From <strong className="font-semibold text-[#292725]">{item.currency} {item.startingPrice}</strong>
+                      {t('home.from')} <strong className="font-semibold text-[#292725]">{formatPrice(item.startingPrice)}</strong>
                     </span>
                     <span className="text-[#7A1F2B] font-semibold group-hover:translate-x-1 transition-transform inline-flex items-center gap-0.5">
-                      Book Now ↗
+                      {t('home.bookNow')} ↗
                     </span>
                   </div>
                 </div>

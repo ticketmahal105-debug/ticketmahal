@@ -6,6 +6,8 @@ import {
   Sparkles, Download, CheckCircle2 
 } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { useCurrency } from '../../context/CurrencyContext';
 import { supabase } from '../../lib/supabase';
 import { createSeatHold, getSeatStatus, releaseSeatHold } from '../../services/seatHoldService';
 import { createDemoBooking } from '../../services/ngeniusService';
@@ -34,6 +36,9 @@ export default function UnifiedBookingModal({
   user = null
 }) {
   const navigate = useNavigate();
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
+  const { currency, formatPrice, isConverted } = useCurrency();
 
   // Steps: 'SEAT_SELECTION' | 'IDENTIFICATION' | 'ORDER_SUMMARY' | 'CONFIRMED'
   const [step, setStep] = useState('SEAT_SELECTION');
@@ -524,20 +529,21 @@ export default function UnifiedBookingModal({
               <button
                 onClick={() => setStep(step === 'ORDER_SUMMARY' ? 'IDENTIFICATION' : 'SEAT_SELECTION')}
                 className="p-1.5 rounded-full hover:bg-[#FAF6EE] text-[#7A1F2B] transition-colors"
+                aria-label="Back"
               >
-                <ArrowLeft size={18} />
+                <ArrowLeft size={18} className={isRtl ? 'rotate-180' : ''} />
               </button>
             )}
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-bold tracking-widest uppercase text-[#7A1F2B]">
-                  {step === 'SEAT_SELECTION' && 'Step 1 of 3 · Seat Selection'}
-                  {step === 'IDENTIFICATION' && 'Step 2 of 3 · Customer Details'}
-                  {step === 'ORDER_SUMMARY' && 'Step 3 of 3 · Order Summary'}
-                  {step === 'CONFIRMED' && 'Booking Confirmed ✓'}
+                  {step === 'SEAT_SELECTION' && `Step 1 · ${t('booking.step1Seats')}`}
+                  {step === 'IDENTIFICATION' && `Step 2 · ${t('booking.step2Customer')}`}
+                  {step === 'ORDER_SUMMARY' && `Step 3 · ${t('booking.step3Payment')}`}
+                  {step === 'CONFIRMED' && `${t('booking.bookingConfirmed')}`}
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-[#FEF3C7] text-[#92400E] border border-[#FCD34D] uppercase">
-                  Demo Mode
+                  {isRtl ? 'وضع تجريبي' : 'Demo Mode'}
                 </span>
               </div>
               <h3 className="font-playfair text-xl font-bold text-[#292725] line-clamp-1">
@@ -550,13 +556,14 @@ export default function UnifiedBookingModal({
             {/* 10-Minute Hold Timer Badge */}
             {heldUntil && step !== 'CONFIRMED' && (
               <div className="flex items-center gap-1.5 px-3 py-1 bg-amber-50 border border-amber-200 rounded-full text-xs font-bold text-amber-800">
-                <Clock size={13} className="animate-spin text-amber-600" />
-                <span>TIME REMAINING: {formatTimer(secondsRemaining)}</span>
+                <Clock size={13} className="animate-spin text-amber-600 shrink-0" />
+                <span className="no-mirror font-mono">{t('booking.seatHoldRemaining')}: {formatTimer(secondsRemaining)}</span>
               </div>
             )}
             <button
               onClick={handleClose}
               className="p-2 rounded-full hover:bg-neutral-100 text-neutral-400 hover:text-neutral-800 transition-colors"
+              aria-label="Close"
             >
               <X size={20} />
             </button>
@@ -594,13 +601,13 @@ export default function UnifiedBookingModal({
               <div className="relative max-w-md mx-auto h-8 flex items-center justify-center">
                 <div className="absolute inset-0 border-t-4 border-[#7A1F2B]/40 rounded-[100%] shadow-[0_-8px_16px_rgba(122,31,43,0.1)]" />
                 <span className="text-[10px] font-bold tracking-[0.3em] uppercase text-[#7A1F2B]/70 bg-[#FFFDF8] px-4 z-10">
-                  SCREEN / STAGE
+                  {t('booking.screenThisWay')}
                 </span>
               </div>
             </div>
 
-            {/* Seat Map Grid */}
-            <div className="space-y-2.5 max-w-xl mx-auto overflow-x-auto pb-4">
+            {/* Seat Map Grid - Strictly preserved geometry and LTR */}
+            <div className="space-y-2.5 max-w-xl mx-auto overflow-x-auto pb-4 seat-map-container ltr-lock" dir="ltr">
               {DEFAULT_ROWS.map(({ row, tier, seats }) => (
                 <div key={row} className="flex items-center justify-center gap-2">
                   <span className="w-5 text-right font-mono text-xs font-bold text-neutral-400">{row}</span>
@@ -643,44 +650,55 @@ export default function UnifiedBookingModal({
             <div className="flex flex-wrap items-center justify-center gap-6 pt-6 border-t border-[#EDE3D5]/60 text-xs">
               <div className="flex items-center gap-2">
                 <span className="w-4 h-4 rounded bg-white border border-[#EDE3D5]" />
-                <span className="text-neutral-600">Available</span>
+                <span className="text-neutral-600">{isRtl ? 'متاح' : 'Available'}</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="w-4 h-4 rounded bg-[#7A1F2B] border border-[#7A1F2B]" />
-                <span className="text-neutral-600">Selected</span>
+                <span className="text-neutral-600">{isRtl ? 'محدد' : 'Selected'}</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="w-4 h-4 rounded bg-amber-100 border border-amber-300" />
-                <span className="text-neutral-600">Held (10m Lock)</span>
+                <span className="text-neutral-600">{isRtl ? 'محجوز مؤقتاً (10 دقائق)' : 'Held (10m Lock)'}</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="w-4 h-4 rounded bg-neutral-200 border border-neutral-300" />
-                <span className="text-neutral-600">Sold</span>
+                <span className="text-neutral-600">{isRtl ? 'مباع' : 'Sold'}</span>
               </div>
             </div>
 
             {/* Sticky Bottom Booking Bar */}
             <div className="mt-6 p-4 rounded-2xl bg-white border border-[#EDE3D5] flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm">
               <div>
-                <span className="text-[11px] uppercase tracking-wider text-neutral-400 font-bold block">Selected Seats</span>
+                <span className="text-[11px] uppercase tracking-wider text-neutral-400 font-bold block">
+                  {t('booking.selectedSeats')}
+                </span>
                 <div className="flex items-center gap-2 mt-0.5">
-                  <span className="font-playfair text-lg font-bold text-[#7A1F2B]">
-                    {selectedSeats.length > 0 ? selectedSeats.join(', ') : 'None selected'}
+                  <span className="font-playfair text-lg font-bold text-[#7A1F2B] no-mirror" dir="ltr">
+                    {selectedSeats.length > 0 ? selectedSeats.join(', ') : (isRtl ? 'لم يتم تحديد مقاعد' : 'None selected')}
                   </span>
                   {selectedSeats.length > 0 && (
                     <span className="text-xs px-2 py-0.5 rounded-full bg-[#FAF6EE] text-[#7A1F2B] font-semibold border border-[#EDE3D5]">
-                      {selectedSeats.length} {selectedSeats.length === 1 ? 'Seat' : 'Seats'}
+                      {selectedSeats.length} {isRtl ? 'تذاكر' : (selectedSeats.length === 1 ? 'Seat' : 'Seats')}
                     </span>
                   )}
                 </div>
               </div>
 
               <div className="flex items-center gap-6 w-full sm:w-auto justify-between sm:justify-end">
-                <div className="text-right">
-                  <span className="text-[11px] uppercase tracking-wider text-neutral-400 font-bold block">Estimated Total</span>
-                  <span className="font-playfair text-xl font-bold text-[#292725]">
-                    AED {totalAmount}
+                <div className={isRtl ? 'text-left' : 'text-right'}>
+                  <span className="text-[11px] uppercase tracking-wider text-neutral-400 font-bold block">
+                    {isConverted ? t('booking.indicativeTotal') : t('booking.total')}
                   </span>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="font-playfair text-xl font-bold text-[#292725]">
+                      {formatPrice(totalAmount)}
+                    </span>
+                    {isConverted && (
+                      <span className="text-[11px] text-neutral-400 font-mono">
+                        (AED {totalAmount})
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <button
@@ -688,7 +706,9 @@ export default function UnifiedBookingModal({
                   disabled={selectedSeats.length === 0 || loadingSeats}
                   className="px-6 py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-2 text-sm uppercase tracking-wider"
                 >
-                  {loadingSeats ? 'Reserving...' : 'Confirm Seats →'}
+                  {loadingSeats 
+                    ? (isRtl ? 'جاري الحجز...' : 'Reserving...') 
+                    : (isRtl ? '← تأكيد المقاعد' : 'Confirm Seats →')}
                 </button>
               </div>
             </div>
@@ -700,10 +720,12 @@ export default function UnifiedBookingModal({
           <div className="p-6 max-w-xl mx-auto">
             <div className="text-center mb-6">
               <h2 className="font-playfair text-2xl font-bold text-[#292725]">
-                How would you like to continue?
+                {isRtl ? 'كيف ترغب في المتابعة؟' : 'How would you like to continue?'}
               </h2>
               <p className="text-xs text-neutral-500 mt-1">
-                Your seats ({selectedSeats.join(', ')}) are securely locked for the next 10 minutes.
+                {isRtl 
+                  ? `مقاعدك (${selectedSeats.join(', ')}) محجوزة بأمان لمدة 10 دقائق.`
+                  : `Your seats (${selectedSeats.join(', ')}) are securely locked for the next 10 minutes.`}
               </p>
             </div>
 
@@ -715,7 +737,7 @@ export default function UnifiedBookingModal({
                   idMethod === 'quick' ? 'bg-[#7A1F2B] text-white shadow-sm' : 'text-neutral-600 hover:text-black'
                 }`}
               >
-                Quick Order
+                {isRtl ? 'طلب سريع' : 'Quick Order'}
               </button>
               <button
                 onClick={() => setIdMethod('google')}
@@ -723,7 +745,7 @@ export default function UnifiedBookingModal({
                   idMethod === 'google' ? 'bg-[#7A1F2B] text-white shadow-sm' : 'text-neutral-600 hover:text-black'
                 }`}
               >
-                Google Auth
+                {isRtl ? 'Google' : 'Google Auth'}
               </button>
               <button
                 onClick={() => setIdMethod('login')}
@@ -731,7 +753,7 @@ export default function UnifiedBookingModal({
                   idMethod === 'login' ? 'bg-[#7A1F2B] text-white shadow-sm' : 'text-neutral-600 hover:text-black'
                 }`}
               >
-                Sign In
+                {t('nav.signIn')}
               </button>
             </div>
 
@@ -745,49 +767,56 @@ export default function UnifiedBookingModal({
             {idMethod === 'quick' && (
               <form onSubmit={handleQuickOrderSubmit} className="space-y-4">
                 <div>
-                  <label className="text-xs font-bold text-neutral-700 block mb-1">Email Address *</label>
+                  <label className="text-xs font-bold text-neutral-700 block mb-1">
+                    {t('booking.email')} *
+                  </label>
                   <div className="relative">
-                    <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+                    <Mail size={16} className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 text-neutral-400`} />
                     <input
                       type="email"
                       required
                       placeholder="alex.smith@example.com"
                       value={customerInfo.email}
                       onChange={(e) => setCustomerInfo({ ...customerInfo, email: e.target.value })}
-                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white"
+                      className={`w-full ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white`}
                     />
                   </div>
                   <span className="text-[11px] text-neutral-400 mt-1 block">
-                    Tickets and receipt will be delivered to this email.
+                    {isRtl ? 'سيتم تسليم التذاكر وإيصال الحجز إلى هذا البريد.' : 'Tickets and receipt will be delivered to this email.'}
                   </span>
                 </div>
 
                 <div>
-                  <label className="text-xs font-bold text-neutral-700 block mb-1">Full Name *</label>
+                  <label className="text-xs font-bold text-neutral-700 block mb-1">
+                    {t('booking.fullName')} *
+                  </label>
                   <div className="relative">
-                    <User size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+                    <User size={16} className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 text-neutral-400`} />
                     <input
                       type="text"
                       required
                       placeholder="Alex Smith"
                       value={customerInfo.name}
                       onChange={(e) => setCustomerInfo({ ...customerInfo, name: e.target.value })}
-                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white"
+                      className={`w-full ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white`}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-xs font-bold text-neutral-700 block mb-1">Mobile Phone *</label>
+                  <label className="text-xs font-bold text-neutral-700 block mb-1">
+                    {t('booking.phone')} *
+                  </label>
                   <div className="relative">
-                    <Phone size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+                    <Phone size={16} className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 text-neutral-400`} />
                     <input
                       type="tel"
                       required
                       placeholder="+971 50 123 4567"
                       value={customerInfo.phone}
                       onChange={(e) => setCustomerInfo({ ...customerInfo, phone: e.target.value })}
-                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white"
+                      dir="ltr"
+                      className={`w-full ${isRtl ? 'pr-10 pl-4 text-right' : 'pl-10 pr-4'} py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white font-mono`}
                     />
                   </div>
                 </div>
@@ -796,7 +825,7 @@ export default function UnifiedBookingModal({
                   type="submit"
                   className="w-full py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] transition-all text-sm uppercase tracking-wider"
                 >
-                  Continue to Order Summary →
+                  {isRtl ? 'المتابعة إلى ملخص الطلب ←' : 'Continue to Order Summary →'}
                 </button>
               </form>
             )}
@@ -808,15 +837,19 @@ export default function UnifiedBookingModal({
                   <form onSubmit={handleCompleteProfileSubmit} className="text-left space-y-4">
                     <div className="bg-[#FAF7F2] p-4 rounded-xl border border-[#EDE3D5]">
                       <span className="text-xs font-bold uppercase tracking-wider text-[#7A1F2B] block mb-1">
-                        Complete Your Profile
+                        {isRtl ? 'أكمل ملفك الشخصي' : 'Complete Your Profile'}
                       </span>
                       <p className="text-xs text-neutral-600 leading-relaxed">
-                        Signed in as <strong>{user.email}</strong>. Please confirm your details below to finalize your booking.
+                        {isRtl 
+                          ? <>مسجل الدخول باسم <strong className="ltr-lock" dir="ltr">{user.email}</strong>. يرجى تأكيد بياناتك بالأسفل لإتمام الحجز.</>
+                          : <>Signed in as <strong>{user.email}</strong>. Please confirm your details below to finalize your booking.</>}
                       </p>
                     </div>
 
                     <div>
-                      <label className="text-xs font-bold text-neutral-700 block mb-1">First Name *</label>
+                      <label className="text-xs font-bold text-neutral-700 block mb-1">
+                        {t('auth.firstName')} *
+                      </label>
                       <input
                         type="text"
                         required
@@ -827,14 +860,17 @@ export default function UnifiedBookingModal({
                     </div>
 
                     <div>
-                      <label className="text-xs font-bold text-neutral-700 block mb-1">Mobile Number *</label>
+                      <label className="text-xs font-bold text-neutral-700 block mb-1">
+                        {t('booking.phone')} *
+                      </label>
                       <input
                         type="tel"
                         required
                         placeholder="+971 50 123 4567"
                         value={customerInfo.phone}
                         onChange={(e) => setCustomerInfo({ ...customerInfo, phone: e.target.value })}
-                        className="w-full px-4 py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white"
+                        dir="ltr"
+                        className="w-full px-4 py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white font-mono"
                       />
                     </div>
 
@@ -843,26 +879,28 @@ export default function UnifiedBookingModal({
                       disabled={authLoading}
                       className="w-full py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] transition-all text-sm uppercase tracking-wider"
                     >
-                      {authLoading ? 'Saving...' : 'Complete Profile & Continue →'}
+                      {authLoading ? t('common.loading') : (isRtl ? 'حفظ البيانات والمتابعة ←' : 'Complete Profile & Continue →')}
                     </button>
                   </form>
                 ) : (
                   <>
                     <p className="text-sm text-neutral-600">
-                      Sign in instantly with your Google account. Your seat hold of 10 minutes remains active.
+                      {isRtl 
+                        ? 'سجل دخولك فورياً باستخدام حساب Google. سيبقى حجز مقاعدك مؤمناً لمدة 10 دقائق.' 
+                        : 'Sign in instantly with your Google account. Your seat hold of 10 minutes remains active.'}
                     </p>
                     <button
                       onClick={handleGoogleAuth}
                       disabled={authLoading}
                       className="w-full py-3 bg-white border border-[#EDE3D5] hover:border-[#7A1F2B] rounded-xl font-bold text-sm text-[#292725] shadow-xs flex items-center justify-center gap-3 transition-all"
                     >
-                      <svg className="w-5 h-5" viewBox="0 0 24 24">
+                      <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
                         <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
                         <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
                         <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
                         <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                       </svg>
-                      {authLoading ? 'Connecting...' : 'Continue with Google'}
+                      {authLoading ? t('common.loading') : t('auth.googleSignIn')}
                     </button>
                   </>
                 )}
@@ -873,7 +911,9 @@ export default function UnifiedBookingModal({
             {idMethod === 'login' && (
               <form onSubmit={handleEmailAuth} className="space-y-4">
                 <div>
-                  <label className="text-xs font-bold text-neutral-700 block mb-1">Email</label>
+                  <label className="text-xs font-bold text-neutral-700 block mb-1">
+                    {t('auth.emailLabel')}
+                  </label>
                   <input
                     type="email"
                     required
@@ -883,7 +923,9 @@ export default function UnifiedBookingModal({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-neutral-700 block mb-1">Password</label>
+                  <label className="text-xs font-bold text-neutral-700 block mb-1">
+                    {t('auth.passwordLabel')}
+                  </label>
                   <input
                     type="password"
                     required
@@ -899,7 +941,9 @@ export default function UnifiedBookingModal({
                     onClick={() => setLoginForm({ ...loginForm, isSignUp: !loginForm.isSignUp })}
                     className="text-[#7A1F2B] font-semibold underline"
                   >
-                    {loginForm.isSignUp ? 'Already have an account? Sign In' : 'New to Ticket Mahal? Create Account'}
+                    {loginForm.isSignUp 
+                      ? (isRtl ? 'لديك حساب بالفعل؟ تسجيل الدخول' : 'Already have an account? Sign In') 
+                      : (isRtl ? 'جديد في تيكت محل؟ إنشاء حساب' : 'New to Ticket Mahal? Create Account')}
                   </button>
                 </div>
 
@@ -908,7 +952,9 @@ export default function UnifiedBookingModal({
                   disabled={authLoading}
                   className="w-full py-3 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] transition-all text-sm uppercase tracking-wider"
                 >
-                  {authLoading ? 'Verifying...' : (loginForm.isSignUp ? 'Sign Up & Continue' : 'Sign In & Continue')}
+                  {authLoading 
+                    ? t('auth.signingIn') 
+                    : (loginForm.isSignUp ? (isRtl ? 'إنشاء حساب والمتابعة' : 'Sign Up & Continue') : (isRtl ? 'تسجيل الدخول والمتابعة' : 'Sign In & Continue'))}
                 </button>
               </form>
             )}
@@ -925,7 +971,7 @@ export default function UnifiedBookingModal({
                 <img
                   src={movie.image}
                   alt={movie.title}
-                  className="w-24 h-32 rounded-xl object-cover shrink-0 shadow-md border border-[#EDE3D5]"
+                  className="w-24 h-32 rounded-xl object-cover shrink-0 shadow-md border border-[#EDE3D5] no-mirror"
                 />
                 <div className="flex flex-col justify-between">
                   <div>
@@ -948,21 +994,23 @@ export default function UnifiedBookingModal({
               {/* Order Details & Pricing Table */}
               <div className="md:col-span-7 bg-white p-5 rounded-2xl border border-[#EDE3D5] space-y-4">
                 <h5 className="font-playfair text-base font-bold text-[#292725] border-b border-[#EDE3D5] pb-2">
-                  Reservation Breakdown
+                  {isRtl ? 'تفاصيل الحجز وملخص الأسعار' : 'Reservation Breakdown'}
                 </h5>
 
                 <div className="space-y-2 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-neutral-500">Reserved Seats:</span>
-                    <span className="font-bold text-[#7A1F2B]">{selectedSeats.join(', ')} ({selectedSeats.length} Admissions)</span>
+                    <span className="text-neutral-500">{t('booking.selectedSeats')}:</span>
+                    <span className="font-bold text-[#7A1F2B] no-mirror" dir="ltr">
+                      {selectedSeats.join(', ')} ({selectedSeats.length} {isRtl ? 'تذاكر' : 'Admissions'})
+                    </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-neutral-500">Ticket Holder:</span>
+                    <span className="text-neutral-500">{t('booking.fullName')}:</span>
                     <span className="font-semibold text-[#292725]">{customerInfo.name}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-neutral-500">Email Confirmation to:</span>
-                    <span className="font-semibold text-[#292725]">{customerInfo.email}</span>
+                    <span className="text-neutral-500">{t('booking.email')}:</span>
+                    <span className="font-semibold text-[#292725] ltr-lock" dir="ltr">{customerInfo.email}</span>
                   </div>
                 </div>
 
@@ -971,7 +1019,7 @@ export default function UnifiedBookingModal({
                   <div className="flex gap-2">
                     <input
                       type="text"
-                      placeholder="Enter promo code (e.g. WELCOME10)"
+                      placeholder={isRtl ? 'أدخل رمز الخصم (مثال: WELCOME10)' : 'Enter promo code (e.g. WELCOME10)'}
                       value={promoCodeInput}
                       onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
                       disabled={Boolean(appliedPromo) || validatingPromo}
@@ -983,7 +1031,7 @@ export default function UnifiedBookingModal({
                         onClick={handleRemovePromo}
                         className="px-3 py-2 text-xs font-bold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition-colors"
                       >
-                        Remove
+                        {isRtl ? 'إزالة' : 'Remove'}
                       </button>
                     ) : (
                       <button
@@ -992,13 +1040,13 @@ export default function UnifiedBookingModal({
                         disabled={validatingPromo || !promoCodeInput.trim()}
                         className="px-4 py-2 text-xs font-bold text-white bg-[#7A1F2B] hover:bg-[#601822] disabled:opacity-50 rounded-xl transition-colors"
                       >
-                        {validatingPromo ? 'Checking...' : 'Apply'}
+                        {validatingPromo ? t('common.loading') : t('booking.apply')}
                       </button>
                     )}
                   </div>
                   {appliedPromo && (
                     <p className="text-[11px] text-emerald-600 font-semibold mt-1">
-                      ✓ Promo code <strong>{appliedPromo}</strong> applied successfully!
+                      ✓ {isRtl ? 'تم تطبيق رمز الخصم بنجاح' : 'Promo code applied successfully:'} <strong>{appliedPromo}</strong>
                     </p>
                   )}
                   {promoError && (
@@ -1010,32 +1058,61 @@ export default function UnifiedBookingModal({
 
                 <div className="border-t border-[#EDE3D5] pt-3 space-y-2 text-xs">
                   <div className="flex justify-between text-neutral-600">
-                    <span>Ticket Subtotal:</span>
-                    <span className="font-mono">AED {subtotal}</span>
+                    <span>{t('booking.ticketSubtotal')}:</span>
+                    <span className="font-mono">
+                      {formatPrice(subtotal)}
+                      {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">(AED {subtotal})</span>}
+                    </span>
                   </div>
                   {promoDiscount > 0 && (
                     <div className="flex justify-between text-emerald-600 font-semibold">
-                      <span>Promo Discount ({appliedPromo}):</span>
-                      <span className="font-mono">-AED {promoDiscount.toFixed(2)}</span>
+                      <span>{t('booking.discount')} ({appliedPromo}):</span>
+                      <span className="font-mono">
+                        -{formatPrice(promoDiscount)}
+                        {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">(-AED {promoDiscount.toFixed(2)})</span>}
+                      </span>
                     </div>
                   )}
                   <div className="flex justify-between text-neutral-600">
-                    <span>5% UAE VAT:</span>
-                    <span className="font-mono">AED {vat}</span>
+                    <span>{t('booking.vat')}:</span>
+                    <span className="font-mono">
+                      {formatPrice(vat)}
+                      {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">(AED {vat})</span>}
+                    </span>
                   </div>
                   <div className="flex justify-between text-neutral-600">
-                    <span>Booking & Processing Fee:</span>
-                    <span className="text-emerald-700 font-bold">FREE (Demo Mode)</span>
+                    <span>{t('booking.bookingFee')}:</span>
+                    <span className="text-emerald-700 font-bold">{t('booking.freeFee')}</span>
                   </div>
                   <div className="flex justify-between text-base font-bold text-[#292725] pt-2 border-t border-[#EDE3D5]">
-                    <span>Total Amount:</span>
-                    <span className="text-[#7A1F2B] font-mono text-lg">AED {totalAmount}</span>
+                    <span>{isConverted ? t('booking.indicativeTotal') : t('booking.total')}:</span>
+                    <div className="text-right">
+                      <span className="text-[#7A1F2B] font-mono text-lg block">
+                        {formatPrice(totalAmount)}
+                      </span>
+                      {isConverted && (
+                        <span className="text-xs font-mono text-neutral-500 font-normal">
+                          Authoritative: AED {totalAmount}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                {/* Controlled Demo Payment Notice */}
-                <div className="p-3 bg-[#FAF6EE] rounded-xl border border-[#EDE3D5] text-[11px] text-[#7A1F2B]">
-                  <strong>Controlled Demo Payment Active:</strong> Network International N-Genius gateway is temporarily on hold. Clicking the button below confirms this booking immediately without charging your card.
+                {/* Authoritative Currency & Controlled Demo Payment Notice */}
+                <div className="p-3 bg-[#FAF6EE] rounded-xl border border-[#EDE3D5] text-[11px] text-[#7A1F2B] space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <ShieldCheck size={14} className="shrink-0" />
+                    <span>{isRtl ? 'تنبيه الرسوم والعملة الرسمية:' : 'Authoritative Currency & Billing Notice:'}</span>
+                  </div>
+                  <p className="text-neutral-700 leading-relaxed text-[11px]">
+                    {t('booking.actualChargeNotice')}
+                  </p>
+                  <p className="text-[10px] text-neutral-500 pt-0.5">
+                    {isRtl 
+                      ? 'بوابة الدفع في وضع العرض التجريبي المعتمد (N-Genius مؤجلة حالياً). النقر أدناه يؤكد حجزك فورياً دون خصم من بطاقتك.' 
+                      : 'Controlled Demo Payment Active: Network International N-Genius gateway is temporarily on hold. Clicking the button below confirms this booking immediately without charging your card.'}
+                  </p>
                 </div>
 
                 <button
@@ -1044,14 +1121,27 @@ export default function UnifiedBookingModal({
                   className="w-full py-4 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] disabled:opacity-50 transition-all text-sm uppercase tracking-wider flex items-center justify-center gap-2"
                 >
                   <ShieldCheck size={18} />
-                  {isProcessingBooking ? 'Confirming your booking...' : 'Complete Demo Booking (Pay AED ' + totalAmount + ')'}
+                  {isProcessingBooking 
+                    ? t('booking.confirming') 
+                    : `${t('booking.completeBooking')} (Pay AED ${totalAmount})`}
                 </button>
 
                 <p className="text-[11px] text-neutral-500 text-center leading-relaxed">
-                  By confirming, you agree to Ticket Mahal's{' '}
-                  <Link to="/terms" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Terms & Conditions</Link>,{' '}
-                  <Link to="/privacy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Privacy Policy</Link>, and{' '}
-                  <Link to="/refund-policy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Refund Policy</Link>.
+                  {isRtl ? (
+                    <>
+                      بالتأكيد، أنت توافق على{' '}
+                      <Link to="/terms" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">شروط الخدمة</Link>،{' '}
+                      <Link to="/privacy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">سياسة الخصوصية</Link>، و{' '}
+                      <Link to="/refund-policy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">سياسة الاسترجاع</Link>.
+                    </>
+                  ) : (
+                    <>
+                      By confirming, you agree to Ticket Mahal's{' '}
+                      <Link to="/terms" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Terms & Conditions</Link>,{' '}
+                      <Link to="/privacy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Privacy Policy</Link>, and{' '}
+                      <Link to="/refund-policy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Refund Policy</Link>.
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -1068,40 +1158,40 @@ export default function UnifiedBookingModal({
 
             <div>
               <span className="text-xs font-bold uppercase tracking-widest text-[#7A1F2B]">
-                Booking Confirmed ✓
+                {t('booking.bookingConfirmed')}
               </span>
               <h2 className="font-playfair text-3xl font-bold text-[#292725] mt-1">
-                You're Going!
+                {t('booking.youAreGoing')}
               </h2>
               <p className="text-xs text-neutral-500 mt-1">
-                Your tickets are ready and confirmation has been processed.
+                {t('booking.confirmationSent')}
               </p>
             </div>
 
             <div className="bg-white p-5 rounded-2xl border border-[#EDE3D5] text-left text-xs space-y-2.5 shadow-sm">
               <div className="flex justify-between">
-                <span className="text-neutral-500">Booking Reference:</span>
-                <span className="font-mono font-bold text-[#7A1F2B]">{confirmedBookingData.booking?.booking_number}</span>
+                <span className="text-neutral-500">{t('booking.bookingReference')}:</span>
+                <span className="font-mono font-bold text-[#7A1F2B] ltr-lock" dir="ltr">{confirmedBookingData.booking?.booking_number}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-neutral-500">Event:</span>
+                <span className="text-neutral-500">{t('booking.event')}:</span>
                 <span className="font-bold text-[#292725]">{movie.title}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-neutral-500">Venue:</span>
+                <span className="text-neutral-500">{t('booking.venue')}:</span>
                 <span>{movie.venue}, {movie.city}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-neutral-500">Showtime:</span>
+                <span className="text-neutral-500">{t('booking.showtime')}:</span>
                 <span className="font-semibold">{movie.releaseDate} • {selectedShowtime}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-neutral-500">Seats:</span>
-                <span className="font-bold text-[#7A1F2B]">{selectedSeats.join(', ')}</span>
+                <span className="text-neutral-500">{t('booking.seats')}:</span>
+                <span className="font-bold text-[#7A1F2B] ltr-lock" dir="ltr">{selectedSeats.join(', ')}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-neutral-500">Total Paid:</span>
-                <span className="font-bold text-emerald-700">AED {confirmedBookingData.booking?.total_amount}</span>
+                <span className="text-neutral-500">{t('booking.totalPaid')}:</span>
+                <span className="font-bold text-emerald-700 font-mono">AED {confirmedBookingData.booking?.total_amount}</span>
               </div>
             </div>
 
@@ -1114,7 +1204,7 @@ export default function UnifiedBookingModal({
                 }}
                 className="flex-1 py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-md hover:bg-[#601822] transition-all text-xs uppercase tracking-wider"
               >
-                View My Tickets
+                {t('booking.viewMyTickets')}
               </button>
 
               <button
@@ -1133,21 +1223,31 @@ export default function UnifiedBookingModal({
                 className="flex-1 py-3.5 bg-white border border-[#EDE3D5] hover:border-[#7A1F2B] text-[#292725] font-bold rounded-xl transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-2"
               >
                 <Download size={14} />
-                {downloadingPdf ? 'Generating PDF...' : 'Download Ticket (PDF)'}
+                {downloadingPdf ? t('booking.generatingPdf') : t('booking.downloadPdf')}
               </button>
             </div>
 
             <p className="text-[11px] text-neutral-500 pt-1">
-              Need assistance? Speak with our Concierge at{' '}
-              <a href={CONTACT_CONFIG.phoneTel} className="text-[#7A1F2B] font-semibold underline">{CONTACT_CONFIG.phoneCleanDisplay}</a> or{' '}
-              <a href={CONTACT_CONFIG.whatsAppUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-700 font-semibold underline">WhatsApp</a>.
+              {isRtl ? (
+                <>
+                  هل تحتاج إلى مساعدة؟ تحدث مع فريق الكونسيرج عبر{' '}
+                  <a href={CONTACT_CONFIG.phoneTel} className="text-[#7A1F2B] font-semibold underline ltr-lock" dir="ltr">{CONTACT_CONFIG.phoneCleanDisplay}</a> أو{' '}
+                  <a href={CONTACT_CONFIG.whatsAppUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-700 font-semibold underline">واتساب</a>.
+                </>
+              ) : (
+                <>
+                  Need assistance? Speak with our Concierge at{' '}
+                  <a href={CONTACT_CONFIG.phoneTel} className="text-[#7A1F2B] font-semibold underline">{CONTACT_CONFIG.phoneCleanDisplay}</a> or{' '}
+                  <a href={CONTACT_CONFIG.whatsAppUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-700 font-semibold underline">WhatsApp</a>.
+                </>
+              )}
             </p>
 
             <button
               onClick={handleClose}
               className="text-xs text-neutral-400 hover:text-black transition-colors underline"
             >
-              Continue Exploring
+              {t('booking.continueExploring')}
             </button>
           </div>
         )}

@@ -1,10 +1,15 @@
 import { motion } from 'framer-motion';
 import { MapPin, Calendar, Clock, Heart, ArrowRight, Ticket } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { useCurrency } from '../../context/CurrencyContext';
 import { useWishlist } from '../../hooks/useWishlist';
 
 const WishlistEventCard = ({ event, onSelectTickets }) => {
   const navigate = useNavigate();
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
+  const { formatPrice } = useCurrency();
   const { toggleWishlist, isWishlisted } = useWishlist();
 
   if (!event) return null;
@@ -203,10 +208,10 @@ const WishlistEventCard = ({ event, onSelectTickets }) => {
         <div className="mt-4 pt-4 border-t border-ticket-beige/50 flex flex-col gap-3">
           <div className="flex items-baseline justify-between">
             <span className="text-[11px] uppercase tracking-wider text-ticket-charcoal/50 font-medium">
-              Starting from
+              {t('home.from')}
             </span>
             <span className="text-base font-semibold text-ticket-charcoal font-playfair">
-              {currency} {startingPrice.toLocaleString()}
+              {formatPrice(startingPrice)}
             </span>
           </div>
 
@@ -216,8 +221,8 @@ const WishlistEventCard = ({ event, onSelectTickets }) => {
               onClick={handleViewDetails}
               className="w-full py-2.5 px-3 rounded-full text-xs font-semibold border border-ticket-charcoal/20 text-ticket-charcoal hover:bg-ticket-ivory hover:border-ticket-gold/60 transition-all duration-200 flex items-center justify-center gap-1"
             >
-              <span>View Details</span>
-              <ArrowRight size={12} />
+              <span>{t('home.viewDetails')}</span>
+              <ArrowRight size={12} className={isRtl ? 'rotate-180' : ''} />
             </button>
 
             <button
@@ -231,7 +236,7 @@ const WishlistEventCard = ({ event, onSelectTickets }) => {
               }`}
             >
               <Ticket size={12} />
-              <span>{isUnavailable ? 'Unavailable' : 'Select Tickets'}</span>
+              <span>{isUnavailable ? (isRtl ? 'غير متوفر' : 'Unavailable') : t('booking.selectTickets')}</span>
             </button>
           </div>
         </div>

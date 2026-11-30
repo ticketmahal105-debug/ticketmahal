@@ -6,6 +6,8 @@ import {
   CheckCircle2, Download, Home, Sparkles
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { useCurrency } from '../../context/CurrencyContext';
 import { createNGeniusOrder, createDemoBooking, getPaymentConfig } from '../../services/ngeniusService';
 import { saveLocalBookings } from '../../services/bookingsService';
 import { saveLocalTickets } from '../../services/ticketsService';
@@ -13,6 +15,9 @@ import { downloadTicketPdf } from '../../utils/ticketPdfGenerator';
 
 export default function NGeniusCheckoutModal({ isOpen, onClose, movie, selectedShowtime, ticketQuantity, user }) {
   const navigate = useNavigate();
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
+  const { formatPrice, isConverted } = useCurrency();
   const [paymentMode, setPaymentMode] = useState('demo'); // 'demo' | 'ngenius'
   const [isProcessing, setIsProcessing] = useState(false);
   const [gatewayError, setGatewayError] = useState('');
@@ -431,19 +436,31 @@ export default function NGeniusCheckoutModal({ isOpen, onClose, movie, selectedS
                   {/* PRICE BREAKDOWN */}
                   <div className="space-y-1.5 pt-1 text-xs text-ticket-charcoal/70 border-t border-ticket-beige pt-3">
                     <div className="flex justify-between">
-                      <span>Tickets ({ticketQuantity} × {unitPrice} {currency})</span>
-                      <span className="font-medium text-ticket-charcoal">{subtotal} {currency}</span>
+                      <span>{t('booking.ticketSubtotal')} ({ticketQuantity} × {formatPrice(unitPrice)})</span>
+                      <span className="font-medium text-ticket-charcoal">{formatPrice(subtotal)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span>UAE VAT (5%)</span>
-                      <span className="font-medium text-ticket-charcoal">{vatAmount} {currency}</span>
+                      <span>{t('booking.vat')}</span>
+                      <span className="font-medium text-ticket-charcoal">{formatPrice(vatAmount)}</span>
                     </div>
                     <div className="flex justify-between items-center text-sm font-bold text-ticket-charcoal pt-1 border-t border-dashed border-ticket-beige">
-                      <span className="font-playfair text-base">Total Due</span>
-                      <span className="font-playfair text-xl font-black text-ticket-burgundy">
-                        {totalAmount} {currency}
-                      </span>
+                      <span className="font-playfair text-base">{isConverted ? t('booking.indicativeTotal') : t('booking.total')}</span>
+                      <div className="text-right">
+                        <span className="font-playfair text-xl font-black text-ticket-burgundy block">
+                          {formatPrice(totalAmount)}
+                        </span>
+                        {isConverted && (
+                          <span className="text-[11px] font-mono text-neutral-500 font-normal">
+                            Authoritative: AED {totalAmount}
+                          </span>
+                        )}
+                      </div>
                     </div>
+                  </div>
+
+                  {/* AUTHORITATIVE BILLING NOTICE */}
+                  <div className="p-3 bg-amber-50/70 border border-amber-200/60 rounded-xl text-[11px] text-amber-900 leading-relaxed">
+                    <strong>{isRtl ? 'العملة المعتمدة:' : 'Authoritative Currency:'}</strong> {t('booking.actualChargeNotice')}
                   </div>
 
                   {/* ACTION BUTTON */}

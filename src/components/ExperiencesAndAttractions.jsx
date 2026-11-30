@@ -2,6 +2,8 @@ import { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowUpRight, ChevronLeft, ChevronRight, MapPin, Ticket } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { useCurrency } from '../context/CurrencyContext';
 import WishlistButton from './wishlist/WishlistButton';
 import { dummyMovies } from '../data/dummyMovies';
 
@@ -29,6 +31,8 @@ const filterCategories = [
 ];
 
 export default function ExperiencesAndAttractions() {
+  const { t } = useTranslation();
+  const { formatPrice } = useCurrency();
   const [activeFilter, setActiveFilter] = useState("ALL");
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -94,10 +98,10 @@ export default function ExperiencesAndAttractions() {
             </div>
 
             <h2 className="font-playfair text-3xl md:text-4xl text-[#292725] leading-tight">
-              Make a Day of It
+              {t('home.experiences')}
             </h2>
             <p className="text-xs md:text-sm text-[#77736D] mt-1.5 font-light">
-              More than an event. Pick an experience and make the day yours.
+              {t('home.experiencesSub')}
             </p>
           </div>
 
@@ -106,7 +110,7 @@ export default function ExperiencesAndAttractions() {
               to="/events?category=Attractions"
               className="group flex items-center gap-1.5 text-sm font-medium text-[#292725] hover:text-[#7A1F2B] transition-colors"
             >
-              <span>Explore All Experiences</span>
+              <span>{t('home.exploreShows')}</span>
               <motion.div
                 className="inline-block"
                 whileHover={{ x: 4, y: -4 }}
@@ -247,11 +251,11 @@ export default function ExperiencesAndAttractions() {
 
                   <div className="flex items-center justify-between pt-2 border-t border-[#EDE3D5]/60 text-xs">
                     <div className="bg-[#FFF8E8] border border-[#EDE3D5] rounded-lg px-2 py-0.5">
-                      <span className="text-[10px] font-bold text-[#7A1F2B] mr-1">DAY PASS</span>
-                      <strong className="font-semibold text-[#292725]">{exp.currency} {exp.startingPrice}</strong>
+                      <span className="text-[10px] font-bold text-[#7A1F2B] mr-1">{t('home.from')}</span>
+                      <strong className="font-semibold text-[#292725]">{formatPrice(exp.startingPrice)}</strong>
                     </div>
                     <span className="text-[#7A1F2B] font-semibold group-hover:translate-x-1 transition-transform inline-flex items-center gap-0.5">
-                      Plan Day ↗
+                      {t('home.viewDetails')} ↗
                     </span>
                   </div>
                 </div>

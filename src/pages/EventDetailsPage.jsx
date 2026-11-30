@@ -5,6 +5,8 @@ import {
   Star, Clock, Calendar, Globe, Award, Play, Film, User, 
   MapPin, Ticket, ChevronLeft, Share2, Heart, CheckCircle2, X 
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useCurrency } from '../context/CurrencyContext';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import NotFoundPage from './NotFoundPage';
@@ -18,6 +20,9 @@ import { getAdminEventById } from '../services/eventsService';
 export default function EventDetailsPage() {
   const { slug } = useParams();
   const { user } = useAuth();
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
+  const { formatPrice, isConverted } = useCurrency();
   const [movie, setMovie] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -313,13 +318,17 @@ export default function EventDetailsPage() {
               
               <div className="flex items-center justify-between border-b border-ticket-beige/60 pb-4">
                 <div>
-                  <span className="text-xs uppercase tracking-wider text-ticket-burgundy font-bold block">Reserve Seats</span>
-                  <h4 className="font-playfair text-2xl font-extrabold text-ticket-charcoal">Book Showtimes</h4>
+                  <span className="text-xs uppercase tracking-wider text-ticket-burgundy font-bold block">
+                    {isRtl ? 'حجز المقاعد' : 'Reserve Seats'}
+                  </span>
+                  <h4 className="font-playfair text-2xl font-extrabold text-ticket-charcoal">
+                    {isRtl ? 'مواعيد العرض' : 'Book Showtimes'}
+                  </h4>
                 </div>
-                <div className="text-right">
-                  <span className="text-xs text-ticket-charcoal/50 block">From</span>
+                <div className={isRtl ? 'text-left' : 'text-right'}>
+                  <span className="text-xs text-ticket-charcoal/50 block">{t('home.from')}</span>
                   <span className="font-playfair text-2xl font-bold text-ticket-burgundy">
-                    {movie.startingPrice} {movie.currency}
+                    {formatPrice(movie.startingPrice)}
                   </span>
                 </div>
               </div>
@@ -336,7 +345,7 @@ export default function EventDetailsPage() {
               {/* Showtimes Picker */}
               <div>
                 <label className="text-xs uppercase tracking-wider font-bold text-ticket-charcoal/60 block mb-3">
-                  Select Showtime ({movie.releaseDate})
+                  {isRtl ? `اختر موعد العرض (${movie.releaseDate})` : `Select Showtime (${movie.releaseDate})`}
                 </label>
                 <div className="grid grid-cols-2 gap-2.5">
                   {showtimes.map((st) => (
@@ -358,7 +367,7 @@ export default function EventDetailsPage() {
               {/* Quantity Picker */}
               <div>
                 <label className="text-xs uppercase tracking-wider font-bold text-ticket-charcoal/60 block mb-3">
-                  Number of Tickets
+                  {isRtl ? 'عدد التذاكر' : 'Number of Tickets'}
                 </label>
                 <div className="flex items-center justify-between bg-ticket-ivory border border-ticket-beige rounded-xl p-2">
                   <button 
@@ -367,7 +376,9 @@ export default function EventDetailsPage() {
                   >
                     -
                   </button>
-                  <span className="font-bold text-ticket-charcoal text-base">{ticketQuantity} Tickets</span>
+                  <span className="font-bold text-ticket-charcoal text-base">
+                    {ticketQuantity} {isRtl ? 'تذاكر' : 'Tickets'}
+                  </span>
                   <button 
                     onClick={() => setTicketQuantity(ticketQuantity + 1)}
                     className="w-10 h-10 rounded-lg bg-ticket-white text-ticket-charcoal font-bold text-lg hover:bg-ticket-beige/50 transition-colors flex items-center justify-center shadow-sm"
@@ -379,10 +390,19 @@ export default function EventDetailsPage() {
 
               {/* Total Calculation */}
               <div className="bg-ticket-ivory/80 p-4 rounded-2xl border border-ticket-beige/60 flex items-center justify-between text-sm">
-                <span className="font-medium text-ticket-charcoal/70">Total Amount</span>
-                <span className="font-playfair text-xl font-bold text-ticket-burgundy">
-                  {movie.startingPrice * ticketQuantity} {movie.currency}
+                <span className="font-medium text-ticket-charcoal/70">
+                  {isConverted ? t('booking.indicativeTotal') : t('booking.total')}
                 </span>
+                <div className={isRtl ? 'text-left' : 'text-right'}>
+                  <span className="font-playfair text-xl font-bold text-ticket-burgundy block">
+                    {formatPrice(movie.startingPrice * ticketQuantity)}
+                  </span>
+                  {isConverted && (
+                    <span className="text-[11px] font-mono text-ticket-charcoal/50">
+                      (AED {movie.startingPrice * ticketQuantity})
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Book Button */}
@@ -390,7 +410,7 @@ export default function EventDetailsPage() {
                 onClick={handleBookTickets}
                 className="w-full py-4 bg-ticket-burgundy text-white font-bold rounded-2xl shadow-lg hover:bg-ticket-burgundy/90 transition-all duration-300 flex items-center justify-center gap-2 text-base tracking-wide uppercase"
               >
-                <Ticket size={20} /> SELECT TICKETS
+                <Ticket size={20} /> {t('booking.selectTickets')}
               </button>
             </div>
           </div>

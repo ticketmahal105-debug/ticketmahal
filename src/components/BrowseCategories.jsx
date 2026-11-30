@@ -2,6 +2,21 @@ import { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+
+const categoryTranslationMap = {
+  'Movies & Cinema': 'categories.movies',
+  'Concerts': 'categories.concerts',
+  'Theatre & Shows': 'categories.theatre',
+  'Comedy': 'categories.comedy',
+  'Sports': 'categories.sports',
+  'Family Attractions': 'categories.attractions',
+  'Dining Experiences': 'categories.dining',
+  'Festivals': 'categories.festivals',
+  'Arabic Events': 'categories.arabic',
+  'Exhibitions': 'categories.exhibitions',
+  'Workshops': 'categories.workshops'
+};
 
 const categories = [
   {
@@ -73,6 +88,8 @@ const categories = [
 ];
 
 const BrowseCategories = () => {
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
   const scrollRef = useRef(null);
   const [showPrev, setShowPrev] = useState(false);
   const [showNext, setShowNext] = useState(true);
@@ -156,10 +173,10 @@ const BrowseCategories = () => {
             className="text-left"
           >
             <span className="text-xs uppercase tracking-[0.25em] font-semibold text-ticket-burgundy mb-2 block">
-              Discover
+              {isRtl ? 'استكشف' : 'Discover'}
             </span>
             <h2 className="font-playfair text-3xl md:text-4xl text-ticket-charcoal">
-              Browse by Category
+              {t('home.browseCategories')}
             </h2>
           </motion.div>
 
@@ -167,13 +184,13 @@ const BrowseCategories = () => {
             to="/categories"
             className="group flex items-center gap-1.5 text-sm font-medium text-ticket-charcoal/80 hover:text-ticket-burgundy transition-colors duration-300"
           >
-            <span>View All Categories</span>
+            <span>{isRtl ? 'عرض جميع التصنيفات' : 'View All Categories'}</span>
             <motion.div
               className="inline-block"
               whileHover={{ x: 3 }}
               transition={{ duration: 0.2 }}
             >
-              <ArrowUpRight size={16} strokeWidth={1.5} />
+              <ArrowUpRight size={16} strokeWidth={1.5} className={isRtl ? 'rotate-[-90deg]' : ''} />
             </motion.div>
           </Link>
         </div>
@@ -250,7 +267,7 @@ const BrowseCategories = () => {
                   <div className="relative z-10 p-4 sm:p-5 md:p-6 h-full flex flex-col justify-between">
                     <div className="text-left">
                       <h3 className="text-lg sm:text-xl md:text-2xl font-extrabold uppercase tracking-tight text-white leading-tight drop-shadow-md">
-                        {cat.name}
+                        {categoryTranslationMap[cat.name] ? t(categoryTranslationMap[cat.name]) : cat.name}
                       </h3>
                       <p className="text-xs sm:text-sm font-semibold text-white/90 tracking-wide mt-1.5 drop-shadow">
                         {cat.subtitle}

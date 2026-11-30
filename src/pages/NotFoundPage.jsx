@@ -2,10 +2,14 @@ import { useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Home, Sparkles, ArrowRight, Film } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 
 export default function NotFoundPage() {
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
+
   useEffect(() => {
     document.title = '404 — Looks Like This Show Isn\'t Playing | Ticket Mahal';
     window.scrollTo(0, 0);
@@ -59,8 +63,8 @@ export default function NotFoundPage() {
                   <Film size={14} />
                   TICKET MAHAL
                 </span>
-                <span className="text-ticket-gold font-bold">ADMIT: 0 / VOID</span>
-                <span>HALL 404</span>
+                <span className="text-ticket-gold font-bold">{t('notFound.void')}</span>
+                <span>{t('notFound.hall')}</span>
               </div>
 
               {/* Large Ticket 404 Display */}
@@ -69,12 +73,12 @@ export default function NotFoundPage() {
                   404
                 </div>
                 <div className="inline-block px-3 py-0.5 rounded-full bg-ticket-gold/15 border border-ticket-gold/30 text-[10px] font-bold text-ticket-charcoal tracking-widest uppercase">
-                  UNAVAILABLE SCREENING
+                  {t('notFound.unavailable')}
                 </div>
               </div>
 
               {/* Decorative Perforation & Barcode */}
-              <div className="border-t border-dashed border-ticket-beige/90 pt-4 mt-5 flex items-center justify-between text-[10px] font-mono text-ticket-charcoal/40">
+              <div className="border-t border-dashed border-ticket-beige/90 pt-4 mt-5 flex items-center justify-between text-[10px] font-mono text-ticket-charcoal/40" dir="ltr">
                 <span>ROW: NONE &bull; SEAT: 00</span>
                 <div className="flex items-center gap-1">
                   <span className="h-4 w-0.5 bg-ticket-charcoal/30 inline-block" />
@@ -95,10 +99,10 @@ export default function NotFoundPage() {
           {/* HEADINGS & EXPLANATORY COPY */}
           <div className="space-y-3">
             <h1 className="font-playfair text-3xl sm:text-4xl md:text-5xl font-extrabold text-ticket-charcoal tracking-tight">
-              Looks Like This Show Isn't Playing.
+              {t('notFound.title')}
             </h1>
             <p className="text-sm sm:text-base text-ticket-charcoal/70 max-w-lg mx-auto font-light leading-relaxed">
-              The page you're looking for may have moved, expired, or doesn't exist. But your next unforgettable experience is just a click away.
+              {t('notFound.subtitle')}
             </p>
           </div>
 
@@ -109,7 +113,7 @@ export default function NotFoundPage() {
               className="w-full sm:w-auto px-8 py-3.5 bg-ticket-burgundy text-white text-xs sm:text-sm font-semibold uppercase tracking-wider rounded-xl hover:bg-ticket-burgundy/90 transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2 group"
             >
               <Home size={16} />
-              <span>BACK TO HOME</span>
+              <span>{t('notFound.backHome')}</span>
             </Link>
 
             <Link
@@ -117,8 +121,8 @@ export default function NotFoundPage() {
               className="w-full sm:w-auto px-8 py-3.5 bg-ticket-white border border-ticket-beige text-ticket-charcoal text-xs sm:text-sm font-semibold uppercase tracking-wider rounded-xl hover:border-ticket-gold hover:bg-ticket-cream transition-all shadow-sm flex items-center justify-center gap-2 group"
             >
               <Sparkles size={16} className="text-ticket-gold" />
-              <span>EXPLORE EVENTS</span>
-              <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
+              <span>{t('notFound.exploreEvents')}</span>
+              <ArrowRight size={14} className={`group-hover:translate-x-0.5 transition-transform ${isRtl ? 'rotate-180' : ''}`} />
             </Link>
           </div>
 

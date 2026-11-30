@@ -2,9 +2,11 @@ import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, MapPin, ChevronDown, X, Globe, ArrowRight } from 'lucide-react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
 import AuthModal from './auth/AuthModal';
 import UserMenu from './UserMenu';
+import LanguageCurrencySelector from './LanguageCurrencySelector';
 import { CONTACT_CONFIG } from '../config/contactConfig';
 
 const Navbar = () => {
@@ -16,9 +18,9 @@ const Navbar = () => {
   const [authOpen, setAuthOpen] = useState(false);
   const [burgerOpen, setBurgerOpen] = useState(false);
   const [returnPath, setReturnPath] = useState(null);
-  const [currentLang, setCurrentLang] = useState('English');
-  const [langNotice, setLangNotice] = useState(false);
 
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith('ar');
   const { user, loading } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -88,28 +90,17 @@ const Navbar = () => {
     navigate(`/category/${categorySlug}`);
   };
 
-  const handleLanguageSelect = (lang) => {
-    if (lang === 'العربية') {
-      setCurrentLang('العربية');
-      setLangNotice(true);
-      setTimeout(() => setLangNotice(false), 3000);
-    } else {
-      setCurrentLang('English');
-      setLangNotice(false);
-    }
-  };
-
   const locations = ['Dubai', 'Abu Dhabi', 'Sharjah', 'Ras Al Khaimah', 'Ajman', 'Al Ain'];
 
   const menuItems = [
-    { label: 'Home', path: '/' },
-    { label: 'Events', path: '/events' },
-    { label: 'Categories', path: '/categories' },
-    { label: 'Venues', path: '/venues' },
-    { label: 'Organizers', path: '/organizers' },
-    { label: 'About', path: '/about' },
-    { label: 'Contact', path: '/contact' },
-    { label: 'FAQs', path: '/faqs' },
+    { label: t('nav.home'), path: '/' },
+    { label: t('nav.events'), path: '/events' },
+    { label: t('nav.categories'), path: '/categories' },
+    { label: t('nav.venues'), path: '/venues' },
+    { label: t('nav.organizers'), path: '/organizers' },
+    { label: t('nav.about'), path: '/about' },
+    { label: t('nav.contact'), path: '/contact' },
+    { label: t('nav.faqs'), path: '/faqs' },
   ];
 
   const isRouteActive = (itemPath) => {
@@ -211,8 +202,13 @@ const Navbar = () => {
               </AnimatePresence>
             </div>
 
-            {/* Right Side Items (Location, Auth, Burger) */}
-            <div className="flex items-center gap-4">
+            {/* Right Side Items (Language, Currency, Location, Auth, Burger) */}
+            <div className="flex items-center gap-3 md:gap-4">
+
+              {/* DESKTOP LANGUAGE & CURRENCY SELECTOR */}
+              <div className="hidden lg:block">
+                <LanguageCurrencySelector variant="desktop" />
+              </div>
 
               {/* 3. DESKTOP LOCATION SELECTOR */}
               <div ref={locationRef} className="hidden md:block relative">
@@ -271,13 +267,13 @@ const Navbar = () => {
                       onClick={() => setAuthOpen(true)}
                       className="hidden md:block text-sm font-medium text-ticket-charcoal hover:text-ticket-burgundy transition-colors"
                     >
-                      Sign Up / Login
+                      {t('nav.signIn')}
                     </button>
                     <button
                       onClick={() => setAuthOpen(true)}
                       className="md:hidden text-xs font-medium text-ticket-charcoal border border-ticket-beige bg-white/80 px-3 py-1.5 rounded-full hover:bg-white transition-colors"
                     >
-                      Login
+                      {t('nav.signIn')}
                     </button>
                   </>
                 )
@@ -301,16 +297,16 @@ const Navbar = () => {
           {/* MOBILE SEARCH ROW 2 */}
           <div className="md:hidden flex flex-col gap-2">
             <form onSubmit={handleSearchSubmit} className="relative flex items-center">
-              <Search className="absolute left-4 text-ticket-charcoal/40" size={16} />
+              <Search className="absolute left-4 rtl:left-auto rtl:right-4 text-ticket-charcoal/40" size={16} />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search events, artists, or venues"
-                className="w-full pl-10 pr-4 py-2.5 bg-ticket-white border border-ticket-charcoal/10 rounded-2xl text-xs font-medium text-ticket-charcoal outline-none focus:border-ticket-gold transition-colors"
+                placeholder={t('nav.searchEvents')}
+                className="w-full pl-10 rtl:pl-4 rtl:pr-10 pr-4 py-2.5 bg-ticket-white border border-ticket-charcoal/10 rounded-2xl text-xs font-medium text-ticket-charcoal outline-none focus:border-ticket-gold transition-colors"
               />
             </form>
-            <div className="flex gap-2">
+            <div className="flex items-center justify-between gap-2">
               {/* Mobile Compact Location */}
               <button
                 onClick={() => setLocationOpen(true)}
@@ -320,6 +316,11 @@ const Navbar = () => {
                 <span>{selectedLocation}</span>
                 <ChevronDown size={10} />
               </button>
+
+              {/* Mobile Compact Language & Currency */}
+              <div className="lg:hidden">
+                <LanguageCurrencySelector variant="desktop" />
+              </div>
             </div>
           </div>
         </div>
@@ -343,15 +344,17 @@ const Navbar = () => {
 
             {/* Slide-out Menu Panel */}
             <motion.div
-              initial={{ x: '100%' }}
+              initial={{ x: isRtl ? '-100%' : '100%' }}
               animate={{ x: 0 }}
-              exit={{ x: '100%' }}
+              exit={{ x: isRtl ? '-100%' : '100%' }}
               transition={{ type: 'tween', duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-              className="absolute top-0 right-0 bottom-0 w-full max-w-md bg-ticket-ivory shadow-2xl p-10 flex flex-col justify-between border-l border-ticket-beige/40 overflow-y-auto"
+              className={`absolute top-0 bottom-0 w-full max-w-md bg-ticket-ivory shadow-2xl p-10 flex flex-col justify-between border-ticket-beige/40 overflow-y-auto ${
+                isRtl ? 'left-0 border-r text-right' : 'right-0 border-l text-left'
+              }`}
             >
               <div>
                 <div className="flex justify-between items-center mb-10">
-                  <span className="font-playfair text-xl font-semibold text-ticket-charcoal tracking-wide">Discovery Menu</span>
+                  <span className="font-playfair text-xl font-semibold text-ticket-charcoal tracking-wide">{t('nav.discoveryMenu')}</span>
                   <button
                     onClick={() => setBurgerOpen(false)}
                     aria-label="Close Discovery Menu"
@@ -399,33 +402,9 @@ const Navbar = () => {
               </div>
 
               <div className="mt-10 space-y-6 text-left border-t border-ticket-beige/40 pt-6">
-                {/* Language Switch */}
+                {/* Language & Currency Selector in Drawer */}
                 <div>
-                  <div className="flex items-center gap-2 text-xs font-semibold text-ticket-charcoal/60">
-                    <Globe size={14} />
-                    <button
-                      onClick={() => handleLanguageSelect('English')}
-                      className={`transition-colors ${currentLang === 'English' ? 'text-ticket-burgundy font-bold' : 'hover:text-ticket-charcoal'}`}
-                    >
-                      English
-                    </button>
-                    <span className="opacity-30">|</span>
-                    <button
-                      onClick={() => handleLanguageSelect('العربية')}
-                      className={`transition-colors font-sans ${currentLang === 'العربية' ? 'text-ticket-burgundy font-bold' : 'hover:text-ticket-charcoal'}`}
-                    >
-                      العربية
-                    </button>
-                  </div>
-                  {langNotice && (
-                    <motion.p
-                      initial={{ opacity: 0, y: -4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className="text-[10px] text-ticket-burgundy mt-1.5 font-medium"
-                    >
-                      النسخة العربية الكاملة قيد الإطلاق قريباً &bull; Arabic edition launching soon
-                    </motion.p>
-                  )}
+                  <LanguageCurrencySelector variant="mobile" onSelect={() => setBurgerOpen(false)} />
                 </div>
 
                 {/* Socials */}

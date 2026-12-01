@@ -1,7 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Save, ArrowLeft, Plus, Trash2, Upload, AlertCircle } from 'lucide-react';
-import { createEvent, updateEvent, getAdminEventById, deleteTicketType } from '../../services/eventsService';
+import {
+  createEvent,
+  updateEvent,
+  getAdminEventById,
+  deleteTicketType,
+  getVenues,
+  getCategories
+} from '../../services/eventsService';
 import { supabase } from '../../lib/supabase';
 
 const AdminEventForm = () => {
@@ -12,35 +19,52 @@ const AdminEventForm = () => {
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(isEdit);
   const [error, setError] = useState(null);
+  const [venues, setVenues] = useState([]);
+  const [categories, setCategories] = useState(['Movies', 'Live In Rhythm', 'The Laugh Lounge', 'Theatre & Plays', 'Experiences & Attractions', 'Beyond The Walls']);
 
-  // Form states
   const [eventData, setEventData] = useState({
     event_name: '',
     slug: '',
-    category: 'Concerts',
+    category: 'Movies',
     description: '',
     short_description: '',
     venue_name: '',
-    city: '',
+    city: 'Dubai',
     event_date: '',
-    start_time: '',
-    end_time: '',
+    start_time: '07:30 PM',
+    end_time: '10:00 PM',
+    sales_start_at: '',
+    sales_end_at: '',
+    schedule_type: 'fixed_date',
+    doors_open: '07:00 PM',
+    duration: '',
+    language: 'English',
+    age_restriction: '',
+    entry_instructions: '',
+    terms_and_conditions: '',
+    vat_inclusive: false,
+    service_fee: 0,
     event_image: '',
     status: 'draft',
     featured: false,
   });
 
   const [ticketTypes, setTicketTypes] = useState([
-    { name: 'General Admission', price: 150, capacity: 100, sold_quantity: 0, status: 'active' }
+    { name: 'Standard Admission', price: 150, capacity: 100, sold_quantity: 0, admin_blocked: 0, section: 'Main Hall', status: 'active' }
   ]);
 
   const [deletedTicketIds, setDeletedTicketIds] = useState([]);
   const [uploadingImage, setUploadingImage] = useState(false);
 
   useEffect(() => {
+    Promise.all([getVenues(), getCategories()]).then(([{ data: vData }, { data: cData }]) => {
+      if (Array.isArray(vData) && vData.length > 0) setVenues(vData);
+      if (Array.isArray(cData) && cData.length > 0) setCategories(cData);
+    });
     if (isEdit) {
       fetchEventData();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   const fetchEventData = async () => {
@@ -52,7 +76,7 @@ const AdminEventForm = () => {
       setEventData({
         event_name: data.event_name || '',
         slug: data.slug || '',
-        category: data.category || 'Concerts',
+        category: data.category || 'Movies',
         description: data.description || '',
         short_description: data.short_description || '',
         venue_name: data.venue_name || '',
@@ -60,12 +84,28 @@ const AdminEventForm = () => {
         event_date: data.event_date || '',
         start_time: data.start_time || '',
         end_time: data.end_time || '',
+        sales_start_at: data.sales_start_at || '',
+        sales_end_at: data.sales_end_at || '',
+        schedule_type: data.schedule_type || 'fixed_date',
+        doors_open: data.doors_open || '',
+        duration: data.duration || '',
+        language: data.language || 'English',
+        age_restriction: data.age_restriction || '',
+        entry_instructions: data.entry_instructions || '',
+        terms_and_conditions: data.terms_and_conditions || '',
+        vat_inclusive: Boolean(data.vat_inclusive),
+        service_fee: Number(data.service_fee || 0),
         event_image: data.event_image || '',
         status: data.status || 'draft',
         featured: data.featured || false,
       });
       if (data.ticket_types && data.ticket_types.length > 0) {
-        setTicketTypes(data.ticket_types);
+        setTicketTypes(data.ticket_types.map((t) => ({
+          ...t,
+          admin_blocked: Number(t.admin_blocked || 0),
+          section: t.section || 'Main Hall',
+          status: t.status || 'active'
+        })));
       }
     }
     setFetching(false);
@@ -73,9 +113,20 @@ const AdminEventForm = () => {
 
   const handleInputChange = (e) => {
     const { name, value, type, checked } = e.target;
-    setEventData(prev => ({
+    setEventData((prev) => ({
       ...prev,
       [name]: type === 'checkbox' ? checked : value
+    }));
+  };
+
+  const handleVenueSelect = (e) => {
+    const vName = e.target.value;
+    const matched = venues.find((v) => v.name === vName);
+    setEventData((prev) => ({
+      ...prev,
+      venue_name: vName,
+      city: matched?.city || prev.city,
+      doors_open: prev.doors_open || matched?.doors_open || ''
     }));
   };
 
@@ -86,7 +137,7 @@ const AdminEventForm = () => {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/(^-|-$)+/g, '');
-      setEventData(prev => ({ ...prev, slug: generatedSlug }));
+      setEventData((prev) => ({ ...prev, slug: generatedSlug }));
     }
   }, [eventData.event_name, isEdit]);
 
@@ -101,18 +152,11 @@ const AdminEventForm = () => {
       const fileName = `${Math.random().toString(36).substring(2)}.${fileExt}`;
       const filePath = `event-images/${fileName}`;
 
-      // Upload file to Supabase storage bucket named 'events' (create bucket if not exists via SQL or dashboard)
-      const { error: uploadError } = await supabase.storage
-        .from('events')
-        .upload(filePath, file);
-
+      const { error: uploadError } = await supabase.storage.from('events').upload(filePath, file);
       if (uploadError) throw uploadError;
 
-      const { data: { publicUrl } } = supabase.storage
-        .from('events')
-        .getPublicUrl(filePath);
-
-      setEventData(prev => ({ ...prev, event_image: publicUrl }));
+      const { data: { publicUrl } } = supabase.storage.from('events').getPublicUrl(filePath);
+      setEventData((prev) => ({ ...prev, event_image: publicUrl }));
     } catch (err) {
       console.error('Error uploading image:', err.message);
       setError("Image upload failed. Ensure bucket 'events' exists in your storage.");
@@ -121,20 +165,22 @@ const AdminEventForm = () => {
     }
   };
 
-  // Ticket handlers
   const handleAddTicket = () => {
-    setTicketTypes(prev => [...prev, { name: '', price: 100, capacity: 50, sold_quantity: 0, status: 'active' }]);
+    setTicketTypes((prev) => [
+      ...prev,
+      { name: '', price: 100, capacity: 50, sold_quantity: 0, admin_blocked: 0, section: 'Main Hall', status: 'active' }
+    ]);
   };
 
   const handleRemoveTicket = (index, ticketId) => {
     if (ticketId) {
-      setDeletedTicketIds(prev => [...prev, ticketId]);
+      setDeletedTicketIds((prev) => [...prev, ticketId]);
     }
-    setTicketTypes(prev => prev.filter((_, idx) => idx !== index));
+    setTicketTypes((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const handleTicketChange = (index, field, value) => {
-    setTicketTypes(prev => prev.map((t, idx) => idx === index ? { ...t, [field]: value } : t));
+    setTicketTypes((prev) => prev.map((t, idx) => (idx === index ? { ...t, [field]: value } : t)));
   };
 
   const handleSubmit = async (e) => {
@@ -143,21 +189,26 @@ const AdminEventForm = () => {
     setError(null);
 
     try {
-      // 1. Process deletions of tickets if edit mode
       if (isEdit && deletedTicketIds.length > 0) {
-        await Promise.all(deletedTicketIds.map(tId => deleteTicketType(tId)));
+        await Promise.all(deletedTicketIds.map((tId) => deleteTicketType(tId)));
       }
 
-      // 2. Save event & tickets
-      let result;
-      if (isEdit) {
-        result = await updateEvent(id, eventData, ticketTypes);
-      } else {
-        result = await createEvent(eventData, ticketTypes);
-      }
+      const activePrices = ticketTypes
+        .filter((t) => (t.status || 'active') === 'active')
+        .map((t) => Number(t.price) || 0);
+      const minStartingPrice = activePrices.length > 0 ? Math.min(...activePrices) : 120;
+
+      const payload = {
+        ...eventData,
+        starting_price: minStartingPrice,
+        service_fee: Number(eventData.service_fee) || 0,
+      };
+
+      const result = isEdit
+        ? await updateEvent(id, payload, ticketTypes)
+        : await createEvent(payload, ticketTypes);
 
       if (result.error) throw result.error;
-
       navigate('/admin/events');
     } catch (err) {
       console.error('Error saving event:', err);
@@ -188,7 +239,7 @@ const AdminEventForm = () => {
           <h1 className="font-playfair text-3xl font-semibold text-ticket-charcoal tracking-wide mb-1">
             {isEdit ? 'Edit Event' : 'Create Event'}
           </h1>
-          <p className="text-ticket-charcoal/60 text-sm">Fill in details, ticket categories, and pricing information.</p>
+          <p className="text-ticket-charcoal/60 text-sm">Configure schedule in UAE time (GST), venue, categories, pricing, and policies.</p>
         </div>
       </div>
 
@@ -200,19 +251,17 @@ const AdminEventForm = () => {
       )}
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        
-        {/* Left 2 Cols: Event Info */}
+        {/* Left 2 Cols */}
         <div className="lg:col-span-2 flex flex-col gap-6">
-          
-          {/* Section: Basic Information */}
+          {/* Basic Info */}
           <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm flex flex-col gap-4">
             <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal mb-2 border-b border-ticket-beige/40 pb-2">Basic Information</h3>
-            
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="flex flex-col gap-1.5 col-span-1 md:col-span-2">
                 <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Event Name</label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   name="event_name"
                   value={eventData.event_name}
                   onChange={handleInputChange}
@@ -224,13 +273,12 @@ const AdminEventForm = () => {
 
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Slug</label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   name="slug"
                   value={eventData.slug}
                   onChange={handleInputChange}
                   required
-                  placeholder="e.g. coldplay-live-concert"
                   className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
                 />
               </div>
@@ -243,7 +291,7 @@ const AdminEventForm = () => {
                   onChange={handleInputChange}
                   className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
                 >
-                  {['Concerts', 'Sports', 'Theatre', 'Culture', 'Dining', 'Entertainment', 'Family'].map(cat => (
+                  {categories.map((cat) => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
                 </select>
@@ -251,100 +299,200 @@ const AdminEventForm = () => {
 
               <div className="flex flex-col gap-1.5 col-span-1 md:col-span-2">
                 <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Short Description</label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   name="short_description"
                   value={eventData.short_description}
                   onChange={handleInputChange}
-                  placeholder="A brief catchphrase or hook for lists"
                   className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
                 />
               </div>
 
               <div className="flex flex-col gap-1.5 col-span-1 md:col-span-2">
                 <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Full Description</label>
-                <textarea 
+                <textarea
                   name="description"
                   value={eventData.description}
                   onChange={handleInputChange}
-                  rows={5}
-                  placeholder="Full event details, program schedule, instructions..."
+                  rows={4}
                   className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal resize-none"
                 />
               </div>
-            </div>
-          </div>
-
-          {/* Section: Location, Date & Time */}
-          <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm flex flex-col gap-4">
-            <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal mb-2 border-b border-ticket-beige/40 pb-2">Location & Schedule</h3>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Venue Name</label>
-                <input 
-                  type="text" 
-                  name="venue_name"
-                  value={eventData.venue_name}
-                  onChange={handleInputChange}
-                  placeholder="e.g. Coca-Cola Arena"
-                  className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
-                />
-              </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">City</label>
-                <input 
-                  type="text" 
-                  name="city"
-                  value={eventData.city}
+                <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Language</label>
+                <input
+                  type="text"
+                  name="language"
+                  value={eventData.language}
                   onChange={handleInputChange}
-                  placeholder="e.g. Dubai"
-                  className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Event Date</label>
-                <input 
-                  type="date" 
-                  name="event_date"
-                  value={eventData.event_date}
-                  onChange={handleInputChange}
-                  required
-                  className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
+                  placeholder="English, Arabic"
+                  className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Start Time</label>
-                  <input 
-                    type="time" 
-                    name="start_time"
-                    value={eventData.start_time}
+                  <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Duration</label>
+                  <input
+                    type="text"
+                    name="duration"
+                    value={eventData.duration}
                     onChange={handleInputChange}
-                    className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
+                    placeholder="2h 15min"
+                    className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white"
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">End Time</label>
-                  <input 
-                    type="time" 
-                    name="end_time"
-                    value={eventData.end_time}
+                  <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Age Rating</label>
+                  <input
+                    type="text"
+                    name="age_restriction"
+                    value={eventData.age_restriction}
                     onChange={handleInputChange}
-                    className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
+                    placeholder="PG-13 / 18+"
+                    className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white"
                   />
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Section: Ticket Types */}
+          {/* Venue & UAE Schedule */}
+          <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm flex flex-col gap-4">
+            <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal mb-2 border-b border-ticket-beige/40 pb-2">
+              Location & Schedule (Asia/Dubai · UTC+04:00)
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Venue</label>
+                {venues.length > 0 ? (
+                  <select
+                    name="venue_name"
+                    value={eventData.venue_name}
+                    onChange={handleVenueSelect}
+                    className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white"
+                  >
+                    <option value="">Select Verified Venue</option>
+                    {venues.map((v) => (
+                      <option key={v.id} value={v.name}>{v.name} ({v.city})</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    name="venue_name"
+                    value={eventData.venue_name}
+                    onChange={handleInputChange}
+                    className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white"
+                  />
+                )}
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">City</label>
+                <input
+                  type="text"
+                  name="city"
+                  value={eventData.city}
+                  onChange={handleInputChange}
+                  className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Schedule Type</label>
+                <select
+                  name="schedule_type"
+                  value={eventData.schedule_type}
+                  onChange={handleInputChange}
+                  className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white"
+                >
+                  <option value="fixed_date">Fixed Event Date & Cutoff</option>
+                  <option value="ongoing_cinema">Ongoing Cinema / Daily Run</option>
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Event Date (UAE)</label>
+                <input
+                  type="text"
+                  name="event_date"
+                  value={eventData.event_date}
+                  onChange={handleInputChange}
+                  required
+                  placeholder="YYYY-MM-DD (e.g. 2026-12-20)"
+                  className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 md:col-span-2">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Doors Open</label>
+                  <input
+                    type="text"
+                    name="doors_open"
+                    value={eventData.doors_open}
+                    onChange={handleInputChange}
+                    placeholder="07:00 PM"
+                    className="px-3 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Start Time (GST)</label>
+                  <input
+                    type="text"
+                    name="start_time"
+                    value={eventData.start_time}
+                    onChange={handleInputChange}
+                    placeholder="07:30 PM"
+                    className="px-3 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">End Time (GST)</label>
+                  <input
+                    type="text"
+                    name="end_time"
+                    value={eventData.end_time}
+                    onChange={handleInputChange}
+                    placeholder="10:00 PM"
+                    className="px-3 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Sales Start (Optional ISO/UAE)</label>
+                <input
+                  type="text"
+                  name="sales_start_at"
+                  value={eventData.sales_start_at}
+                  onChange={handleInputChange}
+                  placeholder="2026-12-01T09:00:00+04:00"
+                  className="px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-xs font-mono outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Sales Close Cutoff (Optional ISO/UAE)</label>
+                <input
+                  type="text"
+                  name="sales_end_at"
+                  value={eventData.sales_end_at}
+                  onChange={handleInputChange}
+                  placeholder="2026-12-20T19:00:00+04:00"
+                  className="px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-xs font-mono outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Ticket Categories */}
           <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm flex flex-col gap-4">
             <div className="flex items-center justify-between border-b border-ticket-beige/40 pb-2 mb-2">
-              <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal">Ticket Categories</h3>
+              <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal">Ticket Categories & Inventory</h3>
               <button
                 type="button"
                 onClick={handleAddTicket}
@@ -356,67 +504,137 @@ const AdminEventForm = () => {
 
             <div className="flex flex-col gap-4">
               {ticketTypes.map((ticket, idx) => (
-                <div key={idx} className="grid grid-cols-1 sm:grid-cols-4 gap-4 p-4 bg-ivory/40 border border-ticket-beige/40 rounded-2xl items-end relative">
-                  <div className="flex flex-col gap-1.5 col-span-1 sm:col-span-2">
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-6 gap-3 p-4 bg-ivory/40 border border-ticket-beige/40 rounded-2xl items-end">
+                  <div className="flex flex-col gap-1 sm:col-span-2">
                     <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Category Name</label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       value={ticket.name}
                       onChange={(e) => handleTicketChange(idx, 'name', e.target.value)}
                       required
-                      placeholder="e.g. VIP, Premium, General"
-                      className="px-4 py-2 bg-ticket-white border border-ticket-beige/60 rounded-xl text-sm outline-none focus:border-ticket-gold transition-all text-ticket-charcoal"
+                      placeholder="e.g. Early Bird, Golden Circle"
+                      className="px-3 py-2 bg-ticket-white border border-ticket-beige/60 rounded-xl text-sm outline-none focus:border-ticket-gold"
                     />
                   </div>
 
-                  <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-1">
                     <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Price (AED)</label>
-                    <input 
-                      type="number" 
+                    <input
+                      type="number"
                       value={ticket.price}
                       onChange={(e) => handleTicketChange(idx, 'price', Number(e.target.value))}
                       required
                       min={0}
-                      className="px-4 py-2 bg-ticket-white border border-ticket-beige/60 rounded-xl text-sm outline-none focus:border-ticket-gold transition-all text-ticket-charcoal"
+                      className="px-3 py-2 bg-ticket-white border border-ticket-beige/60 rounded-xl text-sm outline-none focus:border-ticket-gold"
                     />
                   </div>
 
-                  <div className="flex flex-col gap-1.5 relative">
+                  <div className="flex flex-col gap-1">
                     <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Capacity</label>
-                    <div className="flex items-center gap-2">
-                      <input 
-                        type="number" 
-                        value={ticket.capacity}
-                        onChange={(e) => handleTicketChange(idx, 'capacity', Number(e.target.value))}
-                        required
-                        min={1}
-                        className="px-4 py-2 bg-ticket-white border border-ticket-beige/60 rounded-xl text-sm outline-none focus:border-ticket-gold transition-all text-ticket-charcoal w-full"
-                      />
-                      {ticketTypes.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveTicket(idx, ticket.id)}
-                          className="p-2 border border-ticket-beige hover:border-red-500 hover:text-red-500 text-ticket-charcoal/60 rounded-xl transition-all"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      )}
-                    </div>
+                    <input
+                      type="number"
+                      value={ticket.capacity}
+                      onChange={(e) => handleTicketChange(idx, 'capacity', Number(e.target.value))}
+                      required
+                      min={1}
+                      className="px-3 py-2 bg-ticket-white border border-ticket-beige/60 rounded-xl text-sm outline-none focus:border-ticket-gold"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Blocked</label>
+                    <input
+                      type="number"
+                      value={ticket.admin_blocked || 0}
+                      onChange={(e) => handleTicketChange(idx, 'admin_blocked', Number(e.target.value))}
+                      min={0}
+                      className="px-3 py-2 bg-ticket-white border border-ticket-beige/60 rounded-xl text-sm outline-none focus:border-ticket-gold"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={ticket.status || 'active'}
+                      onChange={(e) => handleTicketChange(idx, 'status', e.target.value)}
+                      className="flex-1 px-2.5 py-2 bg-ticket-white border border-ticket-beige/60 rounded-xl text-xs font-semibold outline-none"
+                    >
+                      <option value="active">Active</option>
+                      <option value="sold_out">Sold Out</option>
+                      <option value="inactive">Hidden</option>
+                    </select>
+                    {ticketTypes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveTicket(idx, ticket.id)}
+                        className="p-2 border border-ticket-beige hover:border-red-500 hover:text-red-500 text-ticket-charcoal/60 rounded-xl transition-all"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
             </div>
           </div>
 
+          {/* Policies & Entry Requirements */}
+          <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm flex flex-col gap-4">
+            <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal border-b border-ticket-beige/40 pb-2">
+              Entry Instructions, Tax & Terms
+            </h3>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Entry Instructions</label>
+              <textarea
+                name="entry_instructions"
+                rows={2}
+                value={eventData.entry_instructions}
+                onChange={handleInputChange}
+                className="px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Event-Specific Terms & Conditions</label>
+              <textarea
+                name="terms_and_conditions"
+                rows={2}
+                value={eventData.terms_and_conditions}
+                onChange={handleInputChange}
+                className="px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-4 items-center pt-1">
+              <label className="flex items-center gap-2.5 text-sm font-medium text-ticket-charcoal cursor-pointer">
+                <input
+                  type="checkbox"
+                  name="vat_inclusive"
+                  checked={eventData.vat_inclusive}
+                  onChange={handleInputChange}
+                  className="w-4 h-4 text-ticket-burgundy rounded"
+                />
+                <span>Prices already include 5% UAE VAT</span>
+              </label>
+
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Service Fee (AED)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  name="service_fee"
+                  value={eventData.service_fee}
+                  onChange={handleInputChange}
+                  className="px-3 py-2 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-sm outline-none"
+                />
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* Right 1 Col: Status & Settings */}
+        {/* Right 1 Col: Publishing & Image */}
         <div className="flex flex-col gap-6">
-          
-          {/* Section: Publishing Settings */}
           <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm flex flex-col gap-4">
             <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal mb-2 border-b border-ticket-beige/40 pb-2">Publishing</h3>
-            
+
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Status</label>
               <select
@@ -426,7 +644,7 @@ const AdminEventForm = () => {
                 className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
               >
                 <option value="draft">Draft</option>
-                <option value="published">Published</option>
+                <option value="published">Published (Sales Open)</option>
                 <option value="sold_out">Sold Out</option>
                 <option value="cancelled">Cancelled</option>
                 <option value="completed">Completed</option>
@@ -435,8 +653,8 @@ const AdminEventForm = () => {
             </div>
 
             <div className="flex items-center gap-3 py-2">
-              <input 
-                type="checkbox" 
+              <input
+                type="checkbox"
                 id="featured"
                 name="featured"
                 checked={eventData.featured}
@@ -449,15 +667,14 @@ const AdminEventForm = () => {
             </div>
           </div>
 
-          {/* Section: Cover Image */}
           <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm flex flex-col gap-4">
-            <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal mb-2 border-b border-ticket-beige/40 pb-2">Event Image</h3>
-            
+            <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal mb-2 border-b border-ticket-beige/40 pb-2">Event Poster</h3>
+
             <div className="flex flex-col gap-3">
               <div className="w-full h-44 bg-ivory/50 rounded-2xl overflow-hidden border border-ticket-beige border-dashed flex flex-col items-center justify-center relative group">
                 {eventData.event_image ? (
                   <>
-                    <img src={eventData.event_image} alt="Preview" className="w-full h-full object-cover" />
+                    <img src={eventData.event_image} alt="Preview" className="w-full h-full object-contain" />
                     <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all">
                       <label className="px-4 py-2 bg-ticket-white text-ticket-charcoal rounded-full text-xs font-semibold cursor-pointer shadow-md">
                         Change Image
@@ -469,7 +686,6 @@ const AdminEventForm = () => {
                   <label className="flex flex-col items-center gap-2 cursor-pointer p-4 text-center">
                     <Upload size={24} className="text-ticket-burgundy" />
                     <span className="text-xs font-semibold text-ticket-charcoal/60 uppercase">Upload Banner Image</span>
-                    <span className="text-[10px] text-ticket-charcoal/40 font-light">Max size 5MB</span>
                     <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
                   </label>
                 )}
@@ -480,9 +696,9 @@ const AdminEventForm = () => {
                 )}
               </div>
               <div className="flex flex-col gap-1.5 mt-2">
-                <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Image URL (Optional Alternative)</label>
-                <input 
-                  type="text" 
+                <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Image URL</label>
+                <input
+                  type="text"
                   name="event_image"
                   value={eventData.event_image}
                   onChange={handleInputChange}
@@ -493,7 +709,6 @@ const AdminEventForm = () => {
             </div>
           </div>
 
-          {/* Action Buttons */}
           <button
             type="submit"
             disabled={loading || uploadingImage}
@@ -509,7 +724,6 @@ const AdminEventForm = () => {
             )}
           </button>
         </div>
-
       </form>
     </div>
   );

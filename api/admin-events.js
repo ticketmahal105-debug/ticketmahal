@@ -4,9 +4,12 @@ import {
   saveEventToStore, 
   deleteEventFromStore,
   getAllBookingsFromStore,
+  getAllTicketsFromStore,
   recordActivityToStore
 } from '../server/services/persistenceService.js';
 import { getSupabaseAdmin } from '../server/services/fulfillmentService.js';
+import { evaluateEventAvailability } from '../src/utils/availabilityUtils.js';
+import { resolveVenueDetails } from '../src/data/verifiedVenues.js';
 
 export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
@@ -46,7 +49,29 @@ export default async function handler(req, res) {
         }
       });
 
-      const merged = Array.from(eventsMap.values());
+      const bookings = getAllBookingsFromStore();
+      const tickets = getAllTicketsFromStore();
+      const { getAllVenuesFromStore } = await import('../server/services/persistenceService.js');
+      const liveVenues = getAllVenuesFromStore();
+
+      const merged = Array.from(eventsMap.values()).map((ev) => {
+        const availability = evaluateEventAvailability(ev, { bookings, tickets });
+        const resolvedVenue = resolveVenueDetails(ev, liveVenues);
+        const missingVenueLocation = !(
+          (Number.isFinite(Number(resolvedVenue?.latitude)) && Number.isFinite(Number(resolvedVenue?.longitude))) ||
+          (resolvedVenue?.address && resolvedVenue.address.trim().length > 4)
+        );
+        return {
+          ...ev,
+          starting_price: availability.lowestPurchasablePrice ?? ev.starting_price,
+          computed_status: availability.lifecycleStatus,
+          is_past_or_ended: availability.isPastOrEnded,
+          is_sold_out: availability.isSoldOut,
+          requires_schedule_confirmation: availability.requiresScheduleConfirmation,
+          missing_venue_location: missingVenueLocation,
+          ticket_types: availability.categories.length > 0 ? availability.categories : ev.ticket_types
+        };
+      });
       return res.status(200).json({ success: true, events: merged });
     }
 
@@ -137,7 +162,14 @@ export default async function handler(req, res) {
             age_restriction: saved.age_restriction,
             language: saved.language,
             duration: saved.duration,
-            doors_open: saved.doors_open
+            doors_open: saved.doors_open,
+            sales_start_at: saved.sales_start_at || null,
+            sales_end_at: saved.sales_end_at || null,
+            schedule_type: saved.schedule_type || 'fixed_date',
+            entry_instructions: saved.entry_instructions || null,
+            terms_and_conditions: saved.terms_and_conditions || null,
+            vat_inclusive: Boolean(saved.vat_inclusive),
+            service_fee: Number(saved.service_fee || 0)
           };
           await supabase.from('events').upsert([payload]);
         } catch (dbErr) {

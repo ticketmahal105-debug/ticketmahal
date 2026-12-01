@@ -122,7 +122,7 @@ export function exportTicketMahalFullReport({
 
   // 5. ACTIVITY WORKSHEET
   const activityData = (activities || []).map(a => ({
-    'Timestamp': new Date(a.timestamp || a.created_at || Date.now()).toLocaleString(),
+    'Timestamp': formatGstDateTime(a.timestamp || a.created_at || Date.now()),
     'Customer': a.customer || a.customer_name || 'Guest User',
     'Action': a.action,
     'Event': a.event || a.event_name || '—',
@@ -142,7 +142,7 @@ export function exportTicketMahalFullReport({
     'Event': t.events?.event_name || t.events?.title || 'Ticket Mahal Event',
     'Seat': t.seat || 'General Admission',
     'Check-In Status': (t.status === 'checked_in' || t.status === 'used') ? 'CHECKED IN' : 'VALID / PENDING',
-    'Check-In Time': (t.checked_in_at || t.used_at) ? new Date(t.checked_in_at || t.used_at).toLocaleString() : '—'
+    'Check-In Time': (t.checked_in_at || t.used_at) ? formatGstDateTime(t.checked_in_at || t.used_at) : '—'
   }));
   const wsCheckins = XLSX.utils.json_to_sheet(checkinsData.length > 0 ? checkinsData : [
     { 'Ticket ID': 'No check-in records' }

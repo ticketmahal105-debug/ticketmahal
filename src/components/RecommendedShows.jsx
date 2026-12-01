@@ -5,32 +5,21 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../context/CurrencyContext';
 import WishlistButton from './wishlist/WishlistButton';
-import { dummyMovies } from '../data/dummyMovies';
+import { usePublishedEvents } from '../hooks/usePublishedEvents';
+import { formatGstDateBadge, formatGstTime } from '../utils/dateUtils';
 
-const recommendedShows = dummyMovies.map(m => ({
-  ...m,
-  date: "2026-07-31",
-  time: "19:00"
-}));
-
-const formatDate = (dateString) => {
-  const date = new Date(dateString);
-  const month = date.toLocaleString('default', { month: 'short' }).toUpperCase();
-  const day = date.getDate();
-  return { month, day };
-};
-
-const formatTime = (timeString) => {
-  const [hours, minutes] = timeString.split(':');
-  let h = parseInt(hours, 10);
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  h = h % 12 || 12;
-  return `${h}:${minutes} ${ampm}`;
-};
+const formatDate = (dateString) => formatGstDateBadge(dateString);
+const formatTime = (timeString) => formatGstTime(timeString);
 
 const RecommendedShows = () => {
   const { t } = useTranslation();
   const { formatPrice } = useCurrency();
+  const liveEvents = usePublishedEvents();
+  const recommendedShows = liveEvents.map((m) => ({
+    ...m,
+    date: m.event_date || m.releaseDate || '31 July 2026',
+    time: m.start_time || '07:30 PM',
+  }));
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
@@ -185,10 +174,14 @@ const RecommendedShows = () => {
                   </div>
 
                   {/* Badge */}
-                  {show.badge && (
+                  {(show.isSoldOut || show.badge) && (
                     <div className="absolute bottom-3 left-3 z-10">
-                      <span className="text-[9px] font-bold tracking-wider px-2.5 py-1 rounded-full shadow-xs bg-white/95 backdrop-blur-md text-[#7A1F2B] border border-[#EDE3D5]/80">
-                        ✦ {show.badge}
+                      <span className={`text-[9px] font-bold tracking-wider px-2.5 py-1 rounded-full shadow-xs backdrop-blur-md border ${
+                        show.isSoldOut
+                          ? 'bg-red-700 text-white border-red-800'
+                          : 'bg-white/95 text-[#7A1F2B] border-[#EDE3D5]/80'
+                      }`}>
+                        {show.isSoldOut ? 'SOLD OUT' : `✦ ${show.badge}`}
                       </span>
                     </div>
                   )}
@@ -216,9 +209,13 @@ const RecommendedShows = () => {
                   </p>
 
                   <div className="flex items-center justify-between pt-2 border-t border-[#EDE3D5]/60 text-xs">
-                    <span className="text-[#292725]/60 font-light">
-                      {t('home.from')} <strong className="font-semibold text-[#292725]">{formatPrice(show.startingPrice)}</strong>
-                    </span>
+                    {show.isSoldOut ? (
+                      <span className="text-red-700 font-bold uppercase tracking-wider">SOLD OUT</span>
+                    ) : (
+                      <span className="text-[#292725]/60 font-light">
+                        {t('home.from')} <strong className="font-semibold text-[#292725]">{formatPrice(show.startingPrice)}</strong>
+                      </span>
+                    )}
                     <span className="text-[#7A1F2B] font-semibold group-hover:translate-x-1 transition-transform inline-flex items-center gap-0.5">
                       {t('home.viewDetails')} ↗
                     </span>

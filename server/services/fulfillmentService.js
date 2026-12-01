@@ -2,13 +2,34 @@ import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { dummyMovies } from '../../src/data/dummyMovies.js';
 import { logActivity, sendOwnerBookingNotification } from './activityService.js';
-import { 
-  saveBookingToStore, 
-  getEventFromStore, 
-  getPromoCodeFromStore, 
-  recordPromoUsage 
+import {
+  saveBookingToStore,
+  getEventFromStore,
+  saveEventToStore,
+  getPromoCodeFromStore,
+  recordPromoUsage,
+  getAllBookingsFromStore,
+  getAllTicketsFromStore
 } from './persistenceService.js';
-import { confirmSeatsSold } from '../../api/seat-hold.js';
+import {
+  confirmSeatsSold,
+  getSessionStore,
+  getSoldSeatsFromStore,
+  getSoldSeatsFromSupabase,
+  getActiveHeldSeatsSet,
+  withSessionLock,
+  normalizeEventId
+} from '../../api/seat-hold.js';
+import { evaluateEventAvailability } from '../../src/utils/availabilityUtils.js';
+import {
+  calculateOrderTotals,
+  calculatePromoDiscountFils,
+  buildSeatRowsForEvent,
+  getEventTicketCategories,
+  matchTicketCategory,
+  toFils
+} from '../../src/utils/pricingUtils.js';
+import { formatGstDate, formatGstTime, GST_TIMEZONE } from '../../src/utils/dateUtils.js';
 
 export function getSupabaseClient() {
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -24,93 +45,83 @@ export function getSupabaseClient() {
 
 export const getSupabaseAdmin = getSupabaseClient;
 
-// Fast In-Memory Authoritative Registry for instant ticket verification & resilience
 export const serverTicketRegistry = new Map();
 export const serverBookingRegistry = new Map();
 export const serverBookingTicketsMap = new Map();
 
 /**
- * Validates event and calculates authoritative price server-side
+ * Resolves full authoritative event record (including ticket_types, tax settings, schedule)
  */
-export async function getAuthoritativeEventDetails(eventId, supabase) {
-  // 1. Search persistent authoritative store first (picks up admin updates instantly)
+export async function getAuthoritativeEventRecord(eventId, supabase) {
   const storeEvent = getEventFromStore(eventId);
   if (storeEvent) {
-    return {
-      id: storeEvent.id,
-      title: storeEvent.event_name || storeEvent.title,
-      image: storeEvent.event_image || storeEvent.image,
-      startingPrice: Number(storeEvent.starting_price) || 120,
-      currency: storeEvent.currency || 'AED',
-      venue: storeEvent.venue_name || storeEvent.venue || 'Ticket Mahal Main Stage',
-      city: storeEvent.city || 'Dubai',
-      date: storeEvent.event_date || 'Upcoming Show',
-      category: storeEvent.category || 'Cinema'
-    };
+    return storeEvent;
   }
 
-  // 2. Search local verified catalog
-  const movie = dummyMovies.find(m => m.id === eventId || m.slug === eventId);
-  if (movie) {
-    return {
-      id: movie.id,
-      title: movie.title,
-      image: movie.image,
-      startingPrice: Number(movie.startingPrice) || 120,
-      currency: movie.currency || 'AED',
-      venue: movie.venue || 'Ticket Mahal Main Stage',
-      city: movie.city || 'Dubai',
-      date: movie.releaseDate || 'Upcoming Show',
-      category: movie.category || 'Cinema'
-    };
-  }
-
-  // 2. Query Supabase events if available
-  if (supabase) {
+  if (supabase && /^[a-zA-Z0-9_-]+$/.test(String(eventId || ''))) {
     try {
-      const { data } = await supabase
-        .from('events')
-        .select('*')
-        .or(`id.eq.${eventId},slug.eq.${eventId}`)
-        .maybeSingle();
+      const { data: bySlug } = await supabase.from('events').select('*, ticket_types(*)').eq('slug', eventId).maybeSingle();
+      if (bySlug) return bySlug;
 
-      if (data) {
-        return {
-          id: data.id,
-          title: data.event_name || data.title,
-          image: data.event_image || data.image,
-          startingPrice: Number(data.starting_price || data.ticket_price || 120),
-          currency: data.currency || 'AED',
-          venue: data.venue_name || data.venue || 'Ticket Mahal Stage',
-          city: data.city || 'Dubai',
-          date: data.event_date || 'Upcoming Show',
-          category: data.category || 'Events'
-        };
-      }
+      const { data: byId } = await supabase.from('events').select('*, ticket_types(*)').eq('id', eventId).maybeSingle();
+      if (byId) return byId;
     } catch (e) {
       console.warn('Supabase event query notice:', e.message);
     }
   }
 
-  // Default fallback for catalog safety
+  const movie = dummyMovies.find((m) => m.id === eventId || m.slug === eventId);
+  if (movie) {
+    return {
+      id: movie.id,
+      event_name: movie.title,
+      slug: movie.slug,
+      event_image: movie.image,
+      venue_name: movie.venue,
+      city: movie.city,
+      event_date: movie.releaseDate,
+      schedule_type: 'ongoing_cinema',
+      start_time: '07:30 PM',
+      end_time: '10:00 PM',
+      category: movie.category || 'Movies',
+      starting_price: Number(movie.startingPrice) || 120,
+      currency: movie.currency || 'AED',
+      vat_inclusive: false,
+      vat_rate: 0.05,
+      service_fee: 0,
+      status: 'published',
+      ticket_types: [
+        { id: `${movie.id}-std`, name: 'Standard Admission', price: Number(movie.startingPrice) || 120, capacity: 60, sold_quantity: 0, status: 'active', section: 'Main Hall' },
+        { id: `${movie.id}-prem`, name: 'Premium Tier', price: (Number(movie.startingPrice) || 120) + 40, capacity: 40, sold_quantity: 0, status: 'active', section: 'Balcony' },
+        { id: `${movie.id}-vip`, name: 'VIP Royal Box', price: (Number(movie.startingPrice) || 120) + 100, capacity: 20, sold_quantity: 0, status: 'active', section: 'Royal Box' }
+      ]
+    };
+  }
+
+  return null;
+}
+
+export async function getAuthoritativeEventDetails(eventId, supabase) {
+  const rec = await getAuthoritativeEventRecord(eventId, supabase);
+  if (!rec) return null;
   return {
-    id: eventId,
-    title: 'Ticket Mahal Special Presentation',
-    image: 'https://images.unsplash.com/photo-1518173946687-a4c8a383392e?q=80&w=800&auto=format&fit=crop',
-    startingPrice: 120,
-    currency: 'AED',
-    venue: 'Ticket Mahal Main Stage',
-    city: 'Dubai',
-    date: 'Upcoming Show',
-    category: 'Events'
+    id: rec.id,
+    title: rec.event_name || rec.title,
+    image: rec.event_image || rec.image,
+    startingPrice: Number(rec.starting_price ?? rec.startingPrice ?? 120),
+    currency: rec.currency || 'AED',
+    venue: rec.venue_name || rec.venue || 'Ticket Mahal Main Stage',
+    city: rec.city || 'Dubai',
+    date: rec.event_date || rec.releaseDate || 'Upcoming Show',
+    category: rec.category || 'Events',
+    vat_inclusive: Boolean(rec.vat_inclusive),
+    vat_rate: Number(rec.vat_rate ?? 0.05),
+    service_fee: Number(rec.service_fee ?? 0)
   };
 }
 
-/**
- * Generates cryptographically secure, non-predictable Ticket ID (e.g. TM-A7K9P2)
- */
 export function generateSecureTicketId() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Avoid ambiguous 0/O, 1/I
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const randomBytes = crypto.randomBytes(6);
   let id = 'TM-';
   for (let i = 0; i < 6; i++) {
@@ -119,10 +130,6 @@ export function generateSecureTicketId() {
   return id;
 }
 
-/**
- * Sends a confirmation email server-side via Resend.
- * Resilient: Failure to send does NOT break or roll back the booking.
- */
 export async function sendConfirmationEmail({ customerEmail, customerName, event, showtime, booking, tickets, paymentMode, guestAccessToken }) {
   const resendApiKey = process.env.RESEND_API_KEY;
   if (!resendApiKey) {
@@ -137,16 +144,18 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
   }
 
   const isDemo = paymentMode === 'demo';
-  const subject = isDemo 
-    ? `Your Ticket Mahal Tickets Are Here [Demo] 🎟️` 
+  const subject = isDemo
+    ? `Your Ticket Mahal Tickets Are Here [Demo] 🎟️`
     : `Your Ticket Mahal Tickets Are Here 🎟️`;
 
-  const appBaseUrl = (process.env.APP_URL || 'https://ticketmahal.ae').replace(/\/+$/, '');
+  const appBaseUrl = (process.env.APP_URL || 'https://ticketmahal.com').replace(/\/+$/, '');
   const ticketAccessUrl = guestAccessToken
     ? `${appBaseUrl}/tickets/access/${guestAccessToken}`
     : `${appBaseUrl}/view-ticket/${booking.booking_number}`;
 
-  const seatsDisplay = tickets.map(t => t.seat || 'Admission').join(', ');
+  const seatsDisplay = tickets.map((t) => t.seat || 'Admission').join(', ');
+  const formattedEventDate = formatGstDate(event.date || event.event_date);
+  const formattedShowtime = formatGstTime(showtime || event.start_time || '07:30 PM');
 
   const htmlContent = `
     <!DOCTYPE html>
@@ -196,8 +205,8 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
             <div class="event-title">${event.title}</div>
             <table class="details-table">
               <tr>
-                <td class="label">Showtime:</td>
-                <td class="value">${showtime}</td>
+                <td class="label">Event Date & Time:</td>
+                <td class="value">${formattedEventDate} · ${formattedShowtime} GST</td>
               </tr>
               <tr>
                 <td class="label">Venue:</td>
@@ -214,6 +223,10 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
               <tr>
                 <td class="label">Booking Ref:</td>
                 <td class="value" style="font-family: monospace; color: #7A1F2B;">${booking.booking_number}</td>
+              </tr>
+              <tr>
+                <td class="label">Subtotal / VAT:</td>
+                <td class="value">AED ${booking.subtotal} (VAT AED ${booking.vat})</td>
               </tr>
               <tr>
                 <td class="label">Total Paid:</td>
@@ -251,8 +264,6 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
     </html>
   `;
 
-  const redactedUrl = ticketAccessUrl.replace(/\/tickets\/access\/.+$/, '/tickets/access/[SECURE_TOKEN_REDACTED]');
-
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -270,58 +281,109 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
 
     if (!res.ok) {
       const errBody = await res.text();
-      console.warn('[Resend Email Notice]: Non-200 response:', res.status, errBody);
-      console.log('[Confirmation Email Audit Log]:', JSON.stringify({
-        bookingReference: booking.booking_number,
-        recipientEmail: toAddress,
-        ticketCount: tickets.length,
-        ticketUrlGenerated: true,
-        redactedUrl,
-        deliveryStatus: 'FAILED',
-        error: errBody,
-        timestamp: new Date().toISOString()
-      }));
       return { sent: false, error: errBody };
     }
 
     const data = await res.json();
-    console.log('[Confirmation Email Audit Log]:', JSON.stringify({
-      bookingReference: booking.booking_number,
-      recipientEmail: toAddress,
-      ticketCount: tickets.length,
-      ticketUrlGenerated: true,
-      redactedUrl,
-      deliveryStatus: 'DELIVERED',
-      resendMessageId: data.id,
-      timestamp: new Date().toISOString()
-    }));
     return { sent: true, messageId: data.id };
   } catch (err) {
-    console.warn('[Resend Email Notice]: Network error sending confirmation:', err.message);
-    console.log('[Confirmation Email Audit Log]:', JSON.stringify({
-      bookingReference: booking.booking_number,
-      recipientEmail: toAddress,
-      ticketCount: tickets.length,
-      ticketUrlGenerated: true,
-      redactedUrl,
-      deliveryStatus: 'NETWORK_ERROR',
-      error: err.message,
-      timestamp: new Date().toISOString()
-    }));
     return { sent: false, error: err.message };
   }
 }
 
 /**
+ * Authoritatively computes validated order pricing in integer fils from event configuration
+ */
+export async function computeAuthoritativePricing({
+  eventRecord,
+  seats = [],
+  ticketQuantity = 1,
+  ticketType = 'Standard Admission',
+  ticketTier = '',
+  promoCode = null
+}) {
+  const categories = getEventTicketCategories(eventRecord);
+  const rows = buildSeatRowsForEvent(eventRecord);
+  const rowMap = new Map(rows.map((r) => [r.row, r]));
+
+  const seatsList = Array.isArray(seats) && seats.length > 0 ? seats : [];
+  const lineItems = [];
+  const categoryBreakdown = new Map(); // catId -> { category, count }
+
+  if (seatsList.length > 0) {
+    for (const rawSeat of seatsList) {
+      const seatId = String(rawSeat).trim().toUpperCase();
+      const rowCfg = rowMap.get(seatId.charAt(0));
+      const matchedCat =
+        (rowCfg && categories.find((c) => c.id === rowCfg.categoryId)) ||
+        matchTicketCategory(categories, ticketTier || ticketType) ||
+        categories[0];
+
+      const unitPrice = matchedCat ? matchedCat.price : Number(eventRecord.starting_price ?? 120);
+      const catName = matchedCat ? matchedCat.name : (ticketTier || ticketType || 'Standard Admission');
+
+      lineItems.push({ seat: seatId, categoryId: matchedCat?.id, categoryName: catName, price: unitPrice, quantity: 1 });
+      const prevCount = categoryBreakdown.get(matchedCat?.id || catName)?.count || 0;
+      categoryBreakdown.set(matchedCat?.id || catName, { category: matchedCat, count: prevCount + 1, name: catName });
+    }
+  } else {
+    const qty = Math.max(1, parseInt(ticketQuantity, 10) || 1);
+    const matchedCat = matchTicketCategory(categories, ticketTier || ticketType) || categories[0];
+    const unitPrice = matchedCat ? matchedCat.price : Number(eventRecord.starting_price ?? 120);
+    const catName = matchedCat ? matchedCat.name : (ticketTier || ticketType || 'Standard Admission');
+
+    lineItems.push({ seat: null, categoryId: matchedCat?.id, categoryName: catName, price: unitPrice, quantity: qty });
+    categoryBreakdown.set(matchedCat?.id || catName, { category: matchedCat, count: qty, name: catName });
+  }
+
+  const baseTotals = calculateOrderTotals({
+    items: lineItems.map((i) => ({ price: i.price, quantity: i.quantity })),
+    discountFils: 0,
+    vatInclusive: Boolean(eventRecord.vat_inclusive),
+    vatRate: Number(eventRecord.vat_rate ?? 0.05),
+    serviceFeeFils: toFils(eventRecord.service_fee ?? 0)
+  });
+
+  // Server-side promo validation
+  let discountFils = 0;
+  let appliedPromo = null;
+  if (promoCode) {
+    const promo = getPromoCodeFromStore(promoCode);
+    if (promo && promo.status === 'active') {
+      const promoDiscount = calculatePromoDiscountFils(baseTotals.subtotalFils, promo);
+      if (promoDiscount > 0) {
+        discountFils = promoDiscount;
+        appliedPromo = promo.code;
+      }
+    }
+  }
+
+  const finalTotals = calculateOrderTotals({
+    items: lineItems.map((i) => ({ price: i.price, quantity: i.quantity })),
+    discountFils,
+    vatInclusive: Boolean(eventRecord.vat_inclusive),
+    vatRate: Number(eventRecord.vat_rate ?? 0.05),
+    serviceFeeFils: toFils(eventRecord.service_fee ?? 0)
+  });
+
+  return {
+    lineItems,
+    categoryBreakdown,
+    appliedPromo,
+    ...finalTotals
+  };
+}
+
+/**
  * THE SINGLE, AUTHORITATIVE FULFILLMENT SERVICE.
- * Both DEMO and verified LIVE N-Genius flows converge here!
+ * Atomically enforces availability, expiry, inventory limits, and minor-unit pricing before confirming any booking.
  */
 export async function fulfillConfirmedOrder({
   eventId,
   showtime,
   ticketQuantity = 1,
   ticketType = 'Standard Admission',
-  ticketTier = 'Standard',
+  ticketTier = '',
   seats = [],
   customerInfo = {},
   userId = null,
@@ -329,266 +391,350 @@ export async function fulfillConfirmedOrder({
   paymentMode = 'demo',
   paymentStatus = 'demo_paid',
   paymentRef = null,
-  promoCode = null
+  promoCode = null,
+  holdReference = null
 }) {
   const supabase = getSupabaseClient();
-  const seatsList = Array.isArray(seats) && seats.length > 0 ? seats : [];
-  const qty = seatsList.length > 0 ? seatsList.length : Math.max(1, parseInt(ticketQuantity, 10) || 1);
-
-  // 1. Authoritative Server-side Price Calculation
-  const event = await getAuthoritativeEventDetails(eventId, supabase);
-  
-  // Data-driven tier pricing
-  let tierAddon = 0;
-  const tierKey = (ticketTier || ticketType || 'Standard').toLowerCase();
-  if (tierKey.includes('vip') || tierKey.includes('royal')) {
-    tierAddon = 100;
-  } else if (tierKey.includes('premium')) {
-    tierAddon = 40;
+  const effectiveShowtime = showtime || '07:30 PM';
+  const eventRecord = await getAuthoritativeEventRecord(eventId, supabase);
+  if (!eventRecord) {
+    const err = new Error('Event record not found.');
+    err.statusCode = 404;
+    err.code = 'EVENT_NOT_FOUND';
+    throw err;
   }
 
-  const unitPrice = event.startingPrice + tierAddon;
-  const subtotal = unitPrice * qty;
+  const effectiveSessionId = `${eventRecord.event_date || 'upcoming'}_${effectiveShowtime.replace(/\s+/g, '')}`;
+  const lockKey = `${normalizeEventId(eventRecord.id || eventId)}:${effectiveSessionId}`;
 
-  // Server-side promo discount calculation (Requirement G)
-  let discountAmount = 0;
-  let appliedPromo = null;
-  if (promoCode) {
-    const promo = getPromoCodeFromStore(promoCode);
-    if (promo && promo.status === 'active') {
-      if (promo.discount_type === 'percentage') {
-        discountAmount = (subtotal * Number(promo.discount_value)) / 100;
-        if (promo.max_discount && discountAmount > Number(promo.max_discount)) {
-          discountAmount = Number(promo.max_discount);
-        }
-      } else {
-        discountAmount = Math.min(Number(promo.discount_value), subtotal);
-      }
-      discountAmount = Math.round(discountAmount * 100) / 100;
-      appliedPromo = promo.code;
-      recordPromoUsage(appliedPromo, subtotal);
+  return await withSessionLock(lockKey, async () => {
+    const now = Date.now();
+    const session = getSessionStore(eventRecord.id || eventId, effectiveSessionId);
+    const storeSold = getSoldSeatsFromStore(eventRecord.id || eventId, effectiveShowtime);
+    const supabaseSold = await getSoldSeatsFromSupabase(eventRecord.id || eventId, effectiveShowtime, supabase);
+    storeSold.forEach((s) => session.soldSeats.add(s));
+    supabaseSold.forEach((s) => session.soldSeats.add(s));
+
+    const activeHeldOtherSet = getActiveHeldSeatsSet(session, holdReference, now);
+
+    // 1. Authoritative Availability & Expiry Validation (QA #22 & #23)
+    const availability = evaluateEventAvailability(eventRecord, {
+      soldSeats: session.soldSeats,
+      activeHeldSeats: activeHeldOtherSet,
+      bookings: getAllBookingsFromStore(),
+      tickets: getAllTicketsFromStore(),
+      showtime: effectiveShowtime,
+      nowMs: now
+    });
+
+    if (availability.isPastOrEnded || availability.isSalesClosed || availability.isSalesNotStarted || availability.isCancelled || availability.isDraft) {
+      const err = new Error(availability.message || 'This event is closed for booking.');
+      err.statusCode = 403;
+      err.code = availability.reasonCode;
+      throw err;
     }
-  }
 
-  const taxableAmount = Math.max(0, subtotal - discountAmount);
-  const vat = Math.round(taxableAmount * 0.05 * 100) / 100; // 5% UAE VAT
-  const totalAmount = Math.round((taxableAmount + vat) * 100) / 100;
-  const currency = event.currency || 'AED';
+    if (availability.isSoldOut) {
+      const err = new Error('This event is officially sold out.');
+      err.statusCode = 409;
+      err.code = 'SOLD_OUT';
+      throw err;
+    }
 
-  // 2. Generate Unique Booking Identifier & Reference
-  const bookingNumber = 'TM-' + Math.floor(100000 + Math.random() * 900000);
-  const assignedPaymentRef = paymentRef || (paymentMode === 'demo'
-    ? `DEMO-TM-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
-    : `TM-ORD-${bookingNumber}`);
+    const seatsList = Array.isArray(seats) && seats.length > 0
+      ? Array.from(new Set(seats.map((s) => String(s).trim().toUpperCase()).filter(Boolean)))
+      : [];
 
-  // Cryptographically secure, unguessable guest access token (32 bytes URL-safe base64)
-  const guestAccessToken = crypto.randomBytes(32).toString('base64url');
-  const guestTokenHash = crypto.createHash('sha256').update(guestAccessToken).digest('hex');
+    if (seatsList.length > 0) {
+      // Prevent booking seats already sold or held by another customer
+      const soldConflict = seatsList.filter((s) => session.soldSeats.has(s));
+      if (soldConflict.length > 0) {
+        const err = new Error(`Seat(s) ${soldConflict.join(', ')} are already sold.`);
+        err.statusCode = 409;
+        err.code = 'SEATS_SOLD';
+        throw err;
+      }
 
-  const nowIso = new Date().toISOString();
+      const heldConflict = seatsList.filter((s) => activeHeldOtherSet.has(s));
+      if (heldConflict.length > 0) {
+        const err = new Error(`Seat(s) ${heldConflict.join(', ')} are currently reserved by another customer.`);
+        err.statusCode = 409;
+        err.code = 'SEATS_HELD';
+        throw err;
+      }
+    }
 
-  // 3. Create Booking Record
-  const bookingRecord = {
-    booking_number: bookingNumber,
-    access_token: guestAccessToken,
-    access_token_hash: guestTokenHash,
-    user_id: userId || null,
-    event_id: event.id || eventId,
-    showtime: showtime || '07:30 PM',
-    quantity: qty,
-    seats: seatsList.join(', ') || null,
-    ticket_category: ticketTier || ticketType || 'Standard',
-    subtotal: subtotal,
-    discount_amount: discountAmount,
-    promo_code: appliedPromo,
-    vat: vat,
-    total_price: totalAmount,
-    total_amount: totalAmount,
-    currency: currency,
-    booking_status: 'confirmed',
-    payment_provider: paymentProvider || 'demo',
-    payment_mode: paymentMode || 'demo',
-    payment_status: paymentStatus, // 'demo_paid' for demo, 'paid' for live
-    payment_method: paymentProvider === 'demo' ? 'Ticket Mahal Demo Checkout' : 'N-Genius Payment Gateway',
-    payment_ref: assignedPaymentRef,
-    customer_name: customerInfo.name || 'Valued Guest',
-    customer_email: customerInfo.email || null,
-    customer_phone: customerInfo.phone || null,
-    purchased_at: nowIso,
-    created_at: nowIso,
-    confirmed_at: nowIso
-  };
+    // 2. Authoritative Server-Side Minor-Unit Pricing & Inventory Validation (QA #23 & #24)
+    const pricing = await computeAuthoritativePricing({
+      eventRecord,
+      seats: seatsList,
+      ticketQuantity,
+      ticketType,
+      ticketTier,
+      promoCode
+    });
 
-  let insertedBooking = bookingRecord;
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('bookings')
-        .insert([bookingRecord])
-        .select()
-        .single();
-      if (!error && data) {
-        insertedBooking = { ...bookingRecord, ...data, purchased_at: data.purchased_at || bookingRecord.purchased_at };
-      } else if (error) {
-        console.warn('[Fulfillment] Supabase booking insert notice:', error.message);
-        // Schema fallback if purchased_at column doesn't exist in Supabase bookings table
-        if (error.message?.includes('column') || error.code === 'PGRST204') {
-          const { purchased_at, ...cleanRecord } = bookingRecord;
-          const { data: retryData, error: retryErr } = await supabase
-            .from('bookings')
-            .insert([cleanRecord])
-            .select()
-            .single();
-          if (!retryErr && retryData) {
-            insertedBooking = { ...bookingRecord, ...retryData, purchased_at: bookingRecord.purchased_at };
+    for (const [, entry] of pricing.categoryBreakdown.entries()) {
+      if (entry.category) {
+        const catAvail = availability.categories.find((c) => c.id === entry.category.id);
+        if (catAvail) {
+          if (catAvail.permanentlySoldOut) {
+            const err = new Error(`${catAvail.name} is officially sold out.`);
+            err.statusCode = 409;
+            err.code = 'CATEGORY_SOLD_OUT';
+            throw err;
+          }
+          if (catAvail.remainingAvailable < entry.count) {
+            const err = new Error(`Insufficient remaining tickets in ${catAvail.name} (${catAvail.remainingAvailable} left).`);
+            err.statusCode = 409;
+            err.code = 'INSUFFICIENT_INVENTORY';
+            throw err;
           }
         }
       }
-    } catch (e) {
-      console.warn('[Fulfillment] Supabase booking exception:', e.message);
     }
-  }
 
-  // 4. Generate INDIVIDUAL Tickets with Secure Unique QR Tokens (ONE PER SEAT)
-  const generatedTickets = [];
-  for (let i = 0; i < qty; i++) {
-    const seatId = seatsList[i] || null;
-    const ticketId = generateSecureTicketId();
-    // Cryptographically secure random QR token (24 bytes url-safe)
-    const rawQrSecret = crypto.randomBytes(24).toString('base64url');
-    // Verification URL encoded inside the QR for instant mobile scanning & server validation
-    const qrPayload = `https://ticketmahal.ae/verify-ticket/${rawQrSecret}`;
-    const tokenHash = crypto.createHash('sha256').update(rawQrSecret).digest('hex');
+    if (pricing.appliedPromo) {
+      recordPromoUsage(pricing.appliedPromo, pricing.subtotalAed);
+    }
 
-    const ticketRecord = {
-      ticket_number: ticketId,
-      booking_id: insertedBooking.id || insertedBooking.booking_number,
-      booking_reference: bookingNumber,
-      user_id: userId || null,
-      event_id: event.id || eventId,
-      ticket_type: ticketTier || ticketType || 'Standard',
-      seat: seatId,
-      row: seatId ? seatId.charAt(0) : null,
-      seat_number: seatId ? seatId.slice(1) : null,
-      quantity: 1, // Strictly 1 admission per ticket record
-      price: unitPrice,
-      qr_token: qrPayload,
-      qr_token_hash: tokenHash,
-      status: 'valid',
-      checked_in_at: null,
-      created_at: nowIso,
-      purchased_at: nowIso,
-      // Attached event data for immediate UI hydration
-      events: {
-        id: event.id,
-        event_name: event.title,
-        event_image: event.image,
-        venue_name: event.venue,
-        city: event.city,
-        event_date: event.date,
-        start_time: showtime,
-        category: event.category
-      }
+    const qty = seatsList.length > 0 ? seatsList.length : Math.max(1, parseInt(ticketQuantity, 10) || 1);
+    const primaryCatName = pricing.lineItems[0]?.categoryName || ticketTier || ticketType || 'Standard Admission';
+
+    // 3. Generate Unique Booking Identifier & Secure Access Token
+    const bookingNumber = 'TM-' + Math.floor(100000 + Math.random() * 900000);
+    const assignedPaymentRef = paymentRef || (paymentMode === 'demo'
+      ? `DEMO-TM-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
+      : `TM-ORD-${bookingNumber}`);
+
+    const guestAccessToken = crypto.randomBytes(32).toString('base64url');
+    const guestTokenHash = crypto.createHash('sha256').update(guestAccessToken).digest('hex');
+    const nowIso = new Date().toISOString();
+
+    const eventSummary = {
+      id: eventRecord.id,
+      title: eventRecord.event_name || eventRecord.title,
+      image: eventRecord.event_image || eventRecord.image,
+      venue: eventRecord.venue_name || eventRecord.venue || 'Ticket Mahal Main Stage',
+      city: eventRecord.city || 'Dubai',
+      date: eventRecord.event_date || eventRecord.releaseDate,
+      category: eventRecord.category || 'Events'
     };
 
-    generatedTickets.push(ticketRecord);
-    // Register ticket in authoritative server registry
-    serverTicketRegistry.set(ticketId, ticketRecord);
-    serverTicketRegistry.set(ticketRecord.qr_token, ticketRecord);
-    serverTicketRegistry.set(rawQrSecret, ticketRecord);
-  }
+    const bookingRecord = {
+      booking_number: bookingNumber,
+      access_token: guestAccessToken,
+      access_token_hash: guestTokenHash,
+      user_id: userId || null,
+      event_id: eventRecord.id || eventId,
+      showtime: effectiveShowtime,
+      quantity: qty,
+      seats: seatsList.join(', ') || null,
+      ticket_category: primaryCatName,
+      subtotal: pricing.subtotalAed,
+      discount_amount: pricing.discountAed,
+      promo_code: pricing.appliedPromo,
+      vat: pricing.vatAed,
+      vat_inclusive: pricing.vatInclusive,
+      service_fee: pricing.feeAed,
+      total_price: pricing.totalAed,
+      total_amount: pricing.totalAed,
+      total_fils: pricing.totalFils,
+      currency: 'AED',
+      booking_status: 'confirmed',
+      payment_provider: paymentProvider || 'demo',
+      payment_mode: paymentMode || 'demo',
+      payment_status: paymentStatus,
+      payment_method: paymentProvider === 'demo' ? 'Ticket Mahal Demo Checkout' : 'N-Genius Payment Gateway',
+      payment_ref: assignedPaymentRef,
+      customer_name: customerInfo.name || 'Valued Guest',
+      customer_email: customerInfo.email || null,
+      customer_phone: customerInfo.phone || null,
+      purchased_at: nowIso,
+      created_at: nowIso,
+      confirmed_at: nowIso,
+      timezone: GST_TIMEZONE
+    };
 
-  // Register booking and tickets in authoritative server registry and persistent store
-  serverBookingRegistry.set(bookingNumber, insertedBooking);
-  serverBookingRegistry.set(guestAccessToken, insertedBooking);
-  serverBookingRegistry.set(guestTokenHash, insertedBooking);
-  serverBookingTicketsMap.set(bookingNumber, generatedTickets);
-  serverBookingTicketsMap.set(guestAccessToken, generatedTickets);
-  serverBookingTicketsMap.set(guestTokenHash, generatedTickets);
-  saveBookingToStore(insertedBooking, generatedTickets);
-
-  // Mark purchased seats as permanently sold in the authoritative seat registry
-  try {
-    confirmSeatsSold({
-      eventId: event.id || eventId,
-      showtime: showtime,
-      seats: seatsList
-    });
-  } catch (shErr) {
-    console.warn('[Fulfillment] Seat hold confirm notice:', shErr.message);
-  }
-
-  // Insert individual tickets into Supabase
-  if (supabase) {
-    try {
-      const dbTickets = generatedTickets.map(({ events, ...rest }) => rest);
-      let { error: tErr } = await supabase.from('tickets').insert(dbTickets);
-      if (tErr && (tErr.message?.includes('column') || tErr.code === 'PGRST204')) {
-        const cleanDbTickets = dbTickets.map(({ purchased_at, ...tRest }) => tRest);
-        const { error: retryTErr } = await supabase.from('tickets').insert(cleanDbTickets);
-        if (retryTErr) console.warn('[Fulfillment] Supabase tickets retry notice:', retryTErr.message);
-      } else if (tErr) {
-        console.warn('[Fulfillment] Supabase tickets insert notice:', tErr.message);
+    let insertedBooking = bookingRecord;
+    if (supabase) {
+      try {
+        const { data, error } = await supabase
+          .from('bookings')
+          .insert([bookingRecord])
+          .select()
+          .single();
+        if (!error && data) {
+          insertedBooking = { ...bookingRecord, ...data, purchased_at: data.purchased_at || bookingRecord.purchased_at };
+        } else if (error && (error.message?.includes('column') || error.code === 'PGRST204')) {
+          const { purchased_at, vat_inclusive, service_fee, total_fils, timezone, ...cleanRecord } = bookingRecord;
+          const { data: retryData } = await supabase.from('bookings').insert([cleanRecord]).select().single();
+          if (retryData) {
+            insertedBooking = { ...bookingRecord, ...retryData, purchased_at: bookingRecord.purchased_at };
+          }
+        }
+      } catch (e) {
+        console.warn('[Fulfillment] Supabase booking exception:', e.message);
       }
-    } catch (e) {
-      console.warn('[Fulfillment] Supabase tickets insert exception:', e.message);
     }
-  }
 
-  // 5. Audit Logging
-  try {
-    await logActivity({
-      action: 'booking_confirmed',
-      customer: customerInfo.name || 'Guest User',
-      email: customerInfo.email || 'anonymous',
-      event: event.title,
-      bookingReference: bookingNumber,
-      status: 'success',
-      details: `${qty} seat(s) [${seatsList.join(', ') || 'General'}] confirmed via ${paymentMode} mode. Total: AED ${totalAmount}`
+    // 4. Generate INDIVIDUAL Tickets with Secure Unique QR Tokens (ONE PER SEAT/ADMISSION)
+    const generatedTickets = [];
+    for (let i = 0; i < qty; i++) {
+      const lineItem = pricing.lineItems[i] || pricing.lineItems[0];
+      const seatId = seatsList[i] || null;
+      const ticketId = generateSecureTicketId();
+      const rawQrSecret = crypto.randomBytes(24).toString('base64url');
+      const qrPayload = `https://ticketmahal.com/verify-ticket/${rawQrSecret}`;
+      const tokenHash = crypto.createHash('sha256').update(rawQrSecret).digest('hex');
+
+      const ticketRecord = {
+        ticket_number: ticketId,
+        booking_id: insertedBooking.id || insertedBooking.booking_number,
+        booking_reference: bookingNumber,
+        user_id: userId || null,
+        event_id: eventRecord.id || eventId,
+        ticket_type: lineItem?.categoryName || primaryCatName,
+        seat: seatId,
+        row: seatId ? seatId.charAt(0) : null,
+        seat_number: seatId ? seatId.slice(1) : null,
+        quantity: 1,
+        price: lineItem?.price ?? pricing.subtotalAed / qty,
+        qr_token: qrPayload,
+        qr_token_hash: tokenHash,
+        status: 'valid',
+        checked_in_at: null,
+        created_at: nowIso,
+        purchased_at: nowIso,
+        events: {
+          id: eventRecord.id,
+          event_name: eventSummary.title,
+          event_image: eventSummary.image,
+          venue_name: eventSummary.venue,
+          city: eventSummary.city,
+          event_date: eventSummary.date,
+          start_time: effectiveShowtime,
+          category: eventSummary.category
+        }
+      };
+
+      generatedTickets.push(ticketRecord);
+      serverTicketRegistry.set(ticketId, ticketRecord);
+      serverTicketRegistry.set(ticketRecord.qr_token, ticketRecord);
+      serverTicketRegistry.set(rawQrSecret, ticketRecord);
+    }
+
+    // 5. Increment persistent sold_quantity per category on event record to prevent overselling
+    if (Array.isArray(eventRecord.ticket_types)) {
+      const updatedTypes = eventRecord.ticket_types.map((tt) => {
+        const usedEntry = pricing.categoryBreakdown.get(tt.id) || pricing.categoryBreakdown.get(tt.name);
+        if (usedEntry) {
+          return {
+            ...tt,
+            sold_quantity: (Number(tt.sold_quantity) || 0) + usedEntry.count
+          };
+        }
+        return tt;
+      });
+      saveEventToStore({ ...eventRecord, ticket_types: updatedTypes }, updatedTypes);
+
+      // Atomic Supabase RPC inventory deduction if applicable
+      if (supabase) {
+        for (const [, entry] of pricing.categoryBreakdown.entries()) {
+          if (entry.category?.id && /^[0-9a-f-]{36}$/i.test(entry.category.id)) {
+            try {
+              await supabase.rpc('reserve_ticket_category_inventory', {
+                p_ticket_type_id: entry.category.id,
+                p_qty: entry.count
+              });
+            } catch (_) {}
+          }
+        }
+      }
+    }
+
+    // Register booking and tickets
+    serverBookingRegistry.set(bookingNumber, insertedBooking);
+    serverBookingRegistry.set(guestAccessToken, insertedBooking);
+    serverBookingRegistry.set(guestTokenHash, insertedBooking);
+    serverBookingTicketsMap.set(bookingNumber, generatedTickets);
+    serverBookingTicketsMap.set(guestAccessToken, generatedTickets);
+    serverBookingTicketsMap.set(guestTokenHash, generatedTickets);
+    saveBookingToStore(insertedBooking, generatedTickets);
+
+    confirmSeatsSold({
+      eventId: eventRecord.id || eventId,
+      sessionId: effectiveSessionId,
+      showtime: effectiveShowtime,
+      date: eventSummary.date,
+      seats: seatsList,
+      holdReference
     });
-  } catch (_) {}
 
-  // 6. Send Customer Confirmation Email (Resilient: failure will NOT destroy booking)
-  let emailResult = { sent: false };
-  try {
-    emailResult = await sendConfirmationEmail({
-      customerEmail: customerInfo.email,
-      customerName: customerInfo.name,
-      event,
-      showtime,
+    if (supabase) {
+      try {
+        const dbTickets = generatedTickets.map(({ events, ...rest }) => rest);
+        const { error: tErr } = await supabase.from('tickets').insert(dbTickets);
+        if (tErr && (tErr.message?.includes('column') || tErr.code === 'PGRST204')) {
+          const cleanDbTickets = dbTickets.map(({ purchased_at, ...tRest }) => tRest);
+          await supabase.from('tickets').insert(cleanDbTickets);
+        }
+      } catch (e) {
+        console.warn('[Fulfillment] Supabase tickets insert exception:', e.message);
+      }
+    }
+
+    // 6. Audit Log & Emails
+    try {
+      await logActivity({
+        action: 'booking_confirmed',
+        customer: customerInfo.name || 'Guest User',
+        email: customerInfo.email || 'anonymous',
+        event: eventSummary.title,
+        bookingReference: bookingNumber,
+        status: 'success',
+        details: `${qty} seat(s) [${seatsList.join(', ') || 'General'}] confirmed via ${paymentMode} mode. Total: AED ${pricing.totalAed}`
+      });
+    } catch (_) {}
+
+    let emailResult = { sent: false };
+    try {
+      emailResult = await sendConfirmationEmail({
+        customerEmail: customerInfo.email,
+        customerName: customerInfo.name,
+        event: eventSummary,
+        showtime: effectiveShowtime,
+        booking: insertedBooking,
+        tickets: generatedTickets,
+        paymentMode,
+        guestAccessToken
+      });
+    } catch (mailErr) {
+      console.warn('[Fulfillment] Customer email delivery failed safely:', mailErr.message);
+    }
+
+    let ownerEmailResult = { sent: false };
+    try {
+      ownerEmailResult = await sendOwnerBookingNotification({
+        booking: insertedBooking,
+        tickets: generatedTickets,
+        event: eventSummary,
+        seats: seatsList
+      });
+    } catch (_) {}
+
+    const appBaseUrl = (process.env.APP_URL || 'https://ticketmahal.com').replace(/\/+$/, '');
+    const ticketAccessUrl = `${appBaseUrl}/tickets/access/${guestAccessToken}`;
+
+    return {
+      success: true,
       booking: insertedBooking,
       tickets: generatedTickets,
-      paymentMode,
-      guestAccessToken
-    });
-  } catch (mailErr) {
-    console.warn('[Fulfillment] Customer email delivery failed safely:', mailErr.message);
-  }
-
-  // 7. Send Owner Notification Email (Resilient)
-  let ownerEmailResult = { sent: false };
-  try {
-    ownerEmailResult = await sendOwnerBookingNotification({
-      booking: insertedBooking,
-      tickets: generatedTickets,
-      event,
-      seats: seatsList
-    });
-  } catch (ownerErr) {
-    console.warn('[Fulfillment] Owner notification delivery notice:', ownerErr.message);
-  }
-
-  const appBaseUrl = (process.env.APP_URL || 'https://ticketmahal.ae').replace(/\/+$/, '');
-  const ticketAccessUrl = `${appBaseUrl}/tickets/access/${guestAccessToken}`;
-
-  return {
-    success: true,
-    booking: insertedBooking,
-    tickets: generatedTickets,
-    event,
-    guestAccessToken,
-    ticketAccessUrl,
-    emailResult,
-    ownerEmailResult
-  };
+      event: eventSummary,
+      guestAccessToken,
+      ticketAccessUrl,
+      emailResult,
+      ownerEmailResult
+    };
+  });
 }

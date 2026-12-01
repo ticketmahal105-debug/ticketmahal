@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Edit, Eye, EyeOff, Archive, Trash2, Search, Calendar, MapPin, Copy, ExternalLink } from 'lucide-react';
-import { getAdminEvents, updateEvent, setEventStatus, duplicateEvent, deleteEvent } from '../../services/eventsService';
+import { Plus, Edit, Eye, EyeOff, Archive, Search, Calendar, MapPin, Copy, ExternalLink, AlertTriangle } from 'lucide-react';
+import { getAdminEvents, setEventStatus, duplicateEvent, deleteEvent } from '../../services/eventsService';
+import { formatGstDate, formatGstTime } from '../../utils/dateUtils';
 
 const AdminEvents = () => {
   const navigate = useNavigate();
@@ -57,18 +58,32 @@ const AdminEvents = () => {
   const filteredEvents = events.filter(event => {
     const matchesSearch = event.event_name.toLowerCase().includes(search.toLowerCase()) || 
                           (event.city && event.city.toLowerCase().includes(search.toLowerCase()));
-    const matchesStatus = filterStatus === 'all' ? true : event.status === filterStatus;
+    const computedNorm = (event.computed_status || event.status || '').toLowerCase().replace(/\s+/g, '_');
+    const matchesStatus = filterStatus === 'all'
+      ? true
+      : event.status === filterStatus || computedNorm === filterStatus;
     return matchesSearch && matchesStatus;
   });
 
   const getStatusStyle = (status) => {
-    switch (status) {
-      case 'published': return 'bg-green-50 text-green-700 border-green-200';
-      case 'draft': return 'bg-amber-50 text-amber-700 border-amber-200';
-      case 'sold_out': return 'bg-red-50 text-red-700 border-red-200';
-      case 'completed': return 'bg-ticket-cream text-gray-700 border-ticket-beige';
-      case 'archived': return 'bg-ticket-cream text-ticket-muted border-gray-300';
-      default: return 'bg-beige/20 text-ticket-charcoal/60 border-ticket-beige/40';
+    const norm = String(status || '').toLowerCase().replace(/\s+/g, '_');
+    switch (norm) {
+      case 'published':
+      case 'sales_open':
+        return 'bg-green-50 text-green-700 border-green-200';
+      case 'upcoming':
+      case 'draft':
+        return 'bg-amber-50 text-amber-700 border-amber-200';
+      case 'sold_out':
+      case 'sales_closed':
+      case 'cancelled':
+        return 'bg-red-50 text-red-700 border-red-200';
+      case 'completed':
+        return 'bg-ticket-cream text-gray-700 border-ticket-beige';
+      case 'archived':
+        return 'bg-ticket-cream text-ticket-muted border-gray-300';
+      default:
+        return 'bg-beige/20 text-ticket-charcoal/60 border-ticket-beige/40';
     }
   };
 
@@ -101,7 +116,7 @@ const AdminEvents = () => {
           />
         </div>
         <div className="flex gap-2 w-full md:w-auto overflow-x-auto py-1">
-          {['all', 'published', 'draft', 'sold_out', 'archived'].map((status) => (
+          {['all', 'upcoming', 'sales_open', 'sales_closed', 'sold_out', 'completed', 'cancelled', 'draft'].map((status) => (
             <button
               key={status}
               onClick={() => setFilterStatus(status)}
@@ -111,7 +126,7 @@ const AdminEvents = () => {
                   : 'bg-ticket-white text-ticket-charcoal/60 border-ticket-beige/60 hover:bg-ivory'
               }`}
             >
-              {status.replace('_', ' ')}
+              {status.replace(/_/g, ' ')}
             </button>
           ))}
         </div>
@@ -161,16 +176,32 @@ const AdminEvents = () => {
                           <div>
                             <h4 className="font-semibold text-ticket-charcoal font-playfair text-base line-clamp-1">{event.event_name}</h4>
                             <span className="text-xs text-ticket-burgundy font-medium uppercase tracking-wider">{event.category}</span>
+                            {(event.missing_venue_location || event.requires_schedule_confirmation) && (
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {event.missing_venue_location && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-red-50 text-red-700 border border-red-200">
+                                    <AlertTriangle size={10} /> Missing Venue Map
+                                  </span>
+                                )}
+                                {event.requires_schedule_confirmation && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                    <AlertTriangle size={10} /> Needs Schedule Verification
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
                       <td className="px-6 py-4 text-sm text-ticket-charcoal/80 whitespace-nowrap align-middle">
                         <div className="flex items-center gap-2">
                           <Calendar size={14} className="text-ticket-burgundy shrink-0" />
-                          <span>{new Date(event.event_date).toLocaleDateString()}</span>
+                          <span>{formatGstDate(event.event_date)}</span>
                         </div>
                         {event.start_time && (
-                          <span className="text-xs text-ticket-charcoal/50 block ml-6 mt-0.5">{event.start_time} - {event.end_time || 'End'}</span>
+                          <span className="text-xs text-ticket-charcoal/50 block ml-6 mt-0.5">
+                            {formatGstTime(event.start_time)}{event.end_time ? ` - ${formatGstTime(event.end_time)}` : ''} GST
+                          </span>
                         )}
                       </td>
                       <td className="px-6 py-4 text-sm text-ticket-charcoal/80 whitespace-nowrap align-middle">
@@ -194,8 +225,8 @@ const AdminEvents = () => {
                         </div>
                       </td>
                       <td className="px-6 py-4 text-xs font-semibold text-center whitespace-nowrap align-middle">
-                        <span className={`inline-flex items-center justify-center px-3 py-1 rounded-full border whitespace-nowrap shadow-2xs ${getStatusStyle(event.status)}`}>
-                          {event.status}
+                        <span className={`inline-flex items-center justify-center px-3 py-1 rounded-full border whitespace-nowrap shadow-2xs ${getStatusStyle(event.computed_status || event.status)}`}>
+                          {event.computed_status || event.status}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-right whitespace-nowrap align-middle">

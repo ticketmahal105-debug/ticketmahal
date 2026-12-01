@@ -5,19 +5,20 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../context/CurrencyContext';
 import WishlistButton from './wishlist/WishlistButton';
-import { dummyMovies } from '../data/dummyMovies';
-
-const outdoorEvents = dummyMovies.map(m => ({
-  ...m,
-  dateTag: `OUTDOOR • ${m.releaseDate}`,
-  time: "20:00",
-  category: "CINEMA OPEN AIR",
-  locationPin: m.venue
-}));
+import { usePublishedEvents } from '../hooks/usePublishedEvents';
+import { formatGstDate, formatGstTime } from '../utils/dateUtils';
 
 const BeyondTheWalls = () => {
   const { t } = useTranslation();
   const { formatPrice } = useCurrency();
+  const liveEvents = usePublishedEvents();
+  const outdoorEvents = liveEvents.map((m) => ({
+    ...m,
+    dateTag: `OUTDOOR • ${formatGstDate(m.event_date || m.releaseDate)}`,
+    time: formatGstTime(m.start_time || '07:30 PM'),
+    category: m.isSoldOut ? 'SOLD OUT' : 'CINEMA OPEN AIR',
+    locationPin: m.venue,
+  }));
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);

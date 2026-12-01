@@ -23,6 +23,8 @@ const AdminVenues = () => {
     description: '',
     entry_instructions: '',
     map_url: '',
+    latitude: '',
+    longitude: '',
     capacity: 500,
     doors_open: '30 mins before showtime',
     status: 'active'
@@ -62,6 +64,8 @@ const AdminVenues = () => {
       description: '',
       entry_instructions: '',
       map_url: '',
+      latitude: '',
+      longitude: '',
       capacity: 500,
       doors_open: '30 mins before showtime',
       status: 'active'
@@ -82,6 +86,8 @@ const AdminVenues = () => {
       description: venue.description || '',
       entry_instructions: venue.entry_instructions || '',
       map_url: venue.map_url || '',
+      latitude: venue.latitude ?? '',
+      longitude: venue.longitude ?? '',
       capacity: venue.capacity || 500,
       doors_open: venue.doors_open || '30 mins before showtime',
       status: venue.status || 'active'
@@ -114,7 +120,9 @@ const AdminVenues = () => {
     try {
       const payload = {
         ...(editingVenue ? { id: editingVenue.id } : {}),
-        ...formData
+        ...formData,
+        latitude: formData.latitude !== '' ? Number(formData.latitude) : null,
+        longitude: formData.longitude !== '' ? Number(formData.longitude) : null
       };
 
       const res = await fetch('/api/admin-venues', {
@@ -246,10 +254,16 @@ const AdminVenues = () => {
                 <h3 className="font-playfair text-xl font-bold text-ticket-charcoal mb-1 line-clamp-1">
                   {venue.name}
                 </h3>
-                <p className="text-xs text-ticket-charcoal/50 flex items-center gap-1.5 mb-3">
+                <p className="text-xs text-ticket-charcoal/50 flex items-center gap-1.5 mb-2">
                   <MapPin size={13} className="text-ticket-burgundy shrink-0" />
-                  <span className="truncate">{venue.address || venue.area}</span>
+                  <span className="truncate">{venue.address || venue.area || 'Address not verified'}</span>
                 </p>
+
+                {(!venue.latitude || !venue.longitude) && !venue.address && (
+                  <p className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mb-3 inline-flex items-center gap-1 font-semibold">
+                    <AlertCircle size={11} /> Missing verified address/coordinates
+                  </p>
+                )}
 
                 <p className="text-xs text-ticket-charcoal/70 line-clamp-2 mb-4">
                   {venue.description || 'Premier event and cinema entertainment destination.'}
@@ -480,11 +494,36 @@ const AdminVenues = () => {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-bold text-ticket-charcoal block mb-1">Latitude (e.g. 25.1972)</label>
+                  <input
+                    type="number"
+                    step="any"
+                    placeholder="25.1972"
+                    value={formData.latitude}
+                    onChange={(e) => setFormData({ ...formData, latitude: e.target.value })}
+                    className="w-full px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/80 rounded-xl text-sm focus:border-ticket-gold outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-ticket-charcoal block mb-1">Longitude (e.g. 55.2796)</label>
+                  <input
+                    type="number"
+                    step="any"
+                    placeholder="55.2796"
+                    value={formData.longitude}
+                    onChange={(e) => setFormData({ ...formData, longitude: e.target.value })}
+                    className="w-full px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/80 rounded-xl text-sm focus:border-ticket-gold outline-none"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="text-xs font-bold text-ticket-charcoal block mb-1">Google Maps URL</label>
+                <label className="text-xs font-bold text-ticket-charcoal block mb-1">Google Maps Directions URL</label>
                 <input
                   type="url"
-                  placeholder="https://maps.google.com/?q=..."
+                  placeholder="https://www.google.com/maps/search/?api=1&query=..."
                   value={formData.map_url}
                   onChange={(e) => setFormData({ ...formData, map_url: e.target.value })}
                   className="w-full px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/80 rounded-xl text-sm focus:border-ticket-gold outline-none"

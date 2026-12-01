@@ -38,12 +38,24 @@ export default async function handler(req, res) {
       }
 
       if (supabase && !ticketRecord) {
-        const { data: directMatch } = await supabase
-          .from('tickets')
-          .select('*, events (*), bookings (*)')
-          .or(`qr_token.eq.${lookupToken},ticket_number.eq.${lookupToken}`)
-          .limit(1)
-          .maybeSingle();
+        const safeLookup = /^[a-zA-Z0-9_.:/-]+$/.test(lookupToken) ? lookupToken.slice(0, 128) : '';
+        let directMatch = null;
+        if (safeLookup) {
+          const byQr = await supabase
+            .from('tickets')
+            .select('*, events (*), bookings (*)')
+            .eq('qr_token', safeLookup)
+            .maybeSingle();
+          if (byQr.data) directMatch = byQr.data;
+          else {
+            const byNum = await supabase
+              .from('tickets')
+              .select('*, events (*), bookings (*)')
+              .eq('ticket_number', safeLookup)
+              .maybeSingle();
+            if (byNum.data) directMatch = byNum.data;
+          }
+        }
 
         if (directMatch) {
           ticketRecord = directMatch;
@@ -91,6 +103,17 @@ export default async function handler(req, res) {
 
       const shouldCheckIn = req.method === 'POST' && req.body?.checkIn === true;
       if (shouldCheckIn) {
+        const { evaluateEventAvailability } = await import('../src/utils/availabilityUtils.js');
+        if (event && (event.event_date || event.status)) {
+          const avail = evaluateEventAvailability(event);
+          if (avail.isPastOrEnded) {
+            return res.status(403).json({
+              valid: false,
+              status: 'EVENT_ENDED',
+              message: 'Cannot check in: this event has already completed and admission window is closed.'
+            });
+          }
+        }
         ticketRecord.status = 'used';
         ticketRecord.checked_in_at = nowIso;
         if (supabase) {
@@ -164,18 +187,20 @@ export default async function handler(req, res) {
       }
     }
 
-    // 2. Query Supabase if needed
+    // 2. Query Supabase safely without string interpolation inside .or()
     if (!booking && supabase) {
-      // Query booking by access_token, access_token_hash, or booking_number
-      const { data: dbBooking } = await supabase
-        .from('bookings')
-        .select('*')
-        .or(`access_token.eq.${cleanToken},access_token_hash.eq.${tokenHash},booking_number.eq.${cleanToken}`)
-        .limit(1)
-        .maybeSingle();
-
-      if (dbBooking) {
-        booking = dbBooking;
+      const safeTok = /^[a-zA-Z0-9_=-]+$/.test(cleanToken) ? cleanToken.slice(0, 128) : '';
+      if (safeTok) {
+        const byNum = await supabase.from('bookings').select('*').eq('booking_number', safeTok).maybeSingle();
+        if (byNum.data) booking = byNum.data;
+        else {
+          const byTok = await supabase.from('bookings').select('*').eq('access_token', safeTok).maybeSingle();
+          if (byTok.data) booking = byTok.data;
+        }
+      }
+      if (!booking) {
+        const byHash = await supabase.from('bookings').select('*').eq('access_token_hash', tokenHash).maybeSingle();
+        if (byHash.data) booking = byHash.data;
       }
     }
 
@@ -195,7 +220,7 @@ export default async function handler(req, res) {
             category
           )
         `)
-        .or(`booking_reference.eq.${booking.booking_number},booking_id.eq.${booking.id}`);
+        .eq('booking_reference', booking.booking_number);
 
       if (dbTickets && dbTickets.length > 0) {
         tickets = dbTickets;
@@ -204,36 +229,41 @@ export default async function handler(req, res) {
 
     // 3. Fallback: single ticket direct lookup if token was a ticket ID
     if ((!tickets || tickets.length === 0) && supabase) {
-      const { data: singleTicket } = await supabase
-        .from('tickets')
-        .select(`
-          *,
-          events (
-            id,
-            event_name,
-            event_image,
-            venue_name,
-            city,
-            event_date,
-            start_time,
-            category
-          ),
-          bookings (
-            id,
-            booking_number,
-            customer_name,
-            customer_email,
-            customer_phone,
-            total_amount,
-            payment_mode,
-            payment_status,
-            showtime,
-            created_at
-          )
-        `)
-        .or(`ticket_number.eq.${cleanToken},qr_token_hash.eq.${tokenHash}`)
-        .limit(1)
-        .maybeSingle();
+      const safeTok = /^[a-zA-Z0-9_=-]+$/.test(cleanToken) ? cleanToken.slice(0, 128) : '';
+      const selectStr = `
+        *,
+        events (
+          id,
+          event_name,
+          event_image,
+          venue_name,
+          city,
+          event_date,
+          start_time,
+          category
+        ),
+        bookings (
+          id,
+          booking_number,
+          customer_name,
+          customer_email,
+          customer_phone,
+          total_amount,
+          payment_mode,
+          payment_status,
+          showtime,
+          created_at
+        )
+      `;
+      let singleTicket = null;
+      if (safeTok) {
+        const resByNum = await supabase.from('tickets').select(selectStr).eq('ticket_number', safeTok).maybeSingle();
+        if (resByNum.data) singleTicket = resByNum.data;
+      }
+      if (!singleTicket) {
+        const resByHash = await supabase.from('tickets').select(selectStr).eq('qr_token_hash', tokenHash).maybeSingle();
+        if (resByHash.data) singleTicket = resByHash.data;
+      }
 
       if (singleTicket) {
         tickets = [singleTicket];

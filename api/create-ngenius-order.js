@@ -1,5 +1,13 @@
 import { createClient } from '@supabase/supabase-js';
-import { dummyMovies } from '../src/data/dummyMovies.js';
+import {
+  getAuthoritativeEventRecord,
+  computeAuthoritativePricing
+} from '../server/services/fulfillmentService.js';
+import { evaluateEventAvailability } from '../src/utils/availabilityUtils.js';
+import {
+  getAllBookingsFromStore,
+  getAllTicketsFromStore
+} from '../server/services/persistenceService.js';
 
 // Helper to initialize Supabase client safely server-side
 function getSupabaseClient() {
@@ -14,90 +22,65 @@ function getSupabaseClient() {
   }
 }
 
-// Recalculate / validate event price server-side
-async function getValidatedEventPrice(eventId, supabase) {
-  // 1. Check local catalog
-  const movie = dummyMovies.find(m => m.id === eventId || m.slug === eventId);
-  if (movie && typeof movie.startingPrice === 'number' && movie.startingPrice > 0) {
-    return {
-      price: movie.startingPrice,
-      currency: movie.currency || 'AED',
-      title: movie.title
-    };
-  }
-
-  // 2. Query Supabase events table if available
-  if (supabase) {
-    try {
-      const { data } = await supabase
-        .from('events')
-        .select('id, starting_price, ticket_price, event_name, currency')
-        .or(`id.eq.${eventId},slug.eq.${eventId}`)
-        .single();
-      if (data) {
-        const price = Number(data.starting_price || data.ticket_price || 0);
-        if (price > 0) {
-          return {
-            price,
-            currency: data.currency || 'AED',
-            title: data.event_name || 'Event Ticket'
-          };
-        }
-      }
-    } catch (e) {
-      console.warn('Supabase event fetch error:', e.message);
-    }
-  }
-
-  // Fallback standard price if event catalog match fails
-  return { price: 120, currency: 'AED', title: 'Ticket Mahal Admission' };
-}
-
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, message: 'Method Not Allowed' });
   }
 
   try {
-    const { eventId, showtime, ticketQuantity = 1, customerInfo = {}, redirectUrl, userId } = req.body || {};
+    const {
+      eventId,
+      showtime,
+      ticketQuantity = 1,
+      ticketType,
+      ticketTier,
+      seats = [],
+      promoCode,
+      holdReference,
+      customerInfo = {},
+      redirectUrl,
+      userId
+    } = req.body || {};
 
     const isDemo = req.query?.action === 'demo' || req.body?.action === 'demo' || req.body?.paymentMode === 'demo';
     if (isDemo) {
       const { fulfillConfirmedOrder } = await import('../server/services/fulfillmentService.js');
-      const { 
-        ticketTier, 
-        ticketType, 
-        seats = [], 
-        promoCode, 
-        holdReference 
-      } = req.body || {};
-      const result = await fulfillConfirmedOrder({
-        eventId,
-        showtime,
-        ticketQuantity: seats.length > 0 ? seats.length : ticketQuantity,
-        ticketType: ticketTier || ticketType || 'Standard',
-        ticketTier: ticketTier || ticketType || 'Standard',
-        seats,
-        customerInfo,
-        userId,
-        paymentProvider: 'demo',
-        paymentMode: 'demo',
-        paymentStatus: 'demo_paid',
-        paymentRef: null,
-        promoCode,
-        holdReference
-      });
-      return res.status(200).json({
-        success: true,
-        booking: result.booking,
-        tickets: result.tickets,
-        event: result.event,
-        guestAccessToken: result.guestAccessToken,
-        ticketAccessUrl: result.ticketAccessUrl,
-        paymentMode: 'demo',
-        emailSent: result.emailResult?.sent ?? false,
-        emailResult: result.emailResult
-      });
+      try {
+        const result = await fulfillConfirmedOrder({
+          eventId,
+          showtime,
+          ticketQuantity: seats.length > 0 ? seats.length : ticketQuantity,
+          ticketType: ticketTier || ticketType || 'Standard Admission',
+          ticketTier: ticketTier || ticketType || 'Standard Admission',
+          seats,
+          customerInfo,
+          userId,
+          paymentProvider: 'demo',
+          paymentMode: 'demo',
+          paymentStatus: 'demo_paid',
+          paymentRef: null,
+          promoCode,
+          holdReference
+        });
+        return res.status(200).json({
+          success: true,
+          booking: result.booking,
+          tickets: result.tickets,
+          event: result.event,
+          guestAccessToken: result.guestAccessToken,
+          ticketAccessUrl: result.ticketAccessUrl,
+          paymentMode: 'demo',
+          emailSent: result.emailResult?.sent ?? false,
+          emailResult: result.emailResult
+        });
+      } catch (bookingErr) {
+        const statusCode = bookingErr.statusCode || 400;
+        return res.status(statusCode).json({
+          success: false,
+          code: bookingErr.code || 'BOOKING_REJECTED',
+          error: bookingErr.message || 'Booking request rejected.'
+        });
+      }
     }
 
     const apiKey = process.env.NGENIUS_API_KEY || process.env.VITE_NGENIUS_API_KEY;
@@ -105,21 +88,53 @@ export default async function handler(req, res) {
     const ngeniusEnv = (process.env.NGENIUS_ENV || process.env.VITE_NGENIUS_ENV || 'live').toLowerCase();
 
     if (!apiKey || !outletId) {
-      return res.status(500).json({ 
-        success: false, 
-        error: 'N-Genius credentials not configured. Please set NGENIUS_API_KEY and NGENIUS_OUTLET_ID in server environment.' 
+      return res.status(500).json({
+        success: false,
+        error: 'N-Genius credentials not configured. Please set NGENIUS_API_KEY and NGENIUS_OUTLET_ID in server environment.'
       });
     }
 
-    const qty = Math.max(1, parseInt(ticketQuantity, 10) || 1);
     const supabase = getSupabaseClient();
-    const eventInfo = await getValidatedEventPrice(eventId, supabase);
+    const eventRecord = await getAuthoritativeEventRecord(eventId, supabase);
+    if (!eventRecord) {
+      return res.status(404).json({ success: false, code: 'EVENT_NOT_FOUND', error: 'Event not found.' });
+    }
 
-    // Calculate validated total amount (Price * Quantity + 5% UAE VAT)
-    const subtotal = eventInfo.price * qty;
-    const vat = Math.round(subtotal * 0.05 * 100) / 100;
-    const totalAmount = Math.round((subtotal + vat) * 100) / 100;
-    const amountInFils = Math.round(totalAmount * 100);
+    // Authoritative availability & expiry enforcement on live checkout too
+    const availability = evaluateEventAvailability(eventRecord, {
+      bookings: getAllBookingsFromStore(),
+      tickets: getAllTicketsFromStore(),
+      showtime
+    });
+
+    if (availability.isPastOrEnded || availability.isSalesClosed || availability.isSalesNotStarted || availability.isCancelled || availability.isDraft) {
+      return res.status(403).json({
+        success: false,
+        code: availability.reasonCode,
+        error: availability.message || 'This event is closed for booking.'
+      });
+    }
+
+    if (availability.isSoldOut) {
+      return res.status(409).json({
+        success: false,
+        code: 'SOLD_OUT',
+        error: 'This event is officially sold out.'
+      });
+    }
+
+    const qty = seats.length > 0 ? seats.length : Math.max(1, parseInt(ticketQuantity, 10) || 1);
+    const pricing = await computeAuthoritativePricing({
+      eventRecord,
+      seats,
+      ticketQuantity: qty,
+      ticketType: ticketTier || ticketType || 'Standard Admission',
+      ticketTier: ticketTier || ticketType || 'Standard Admission',
+      promoCode
+    });
+
+    const totalAmount = pricing.totalAed;
+    const amountInFils = pricing.totalFils;
     const currency = 'AED';
 
     // Generate unique booking number and merchant order reference
@@ -187,7 +202,7 @@ export default async function handler(req, res) {
 
     // 3. Build Redirect & Cancel Callbacks
     // Network International strictly rejects http://, localhost, or 127.0.0.1
-    let returnUrl = process.env.NGENIUS_REDIRECT_URL || 'https://ticketmahal.ae/payment/callback';
+    let returnUrl = process.env.NGENIUS_REDIRECT_URL || 'https://ticketmahal.com/payment/callback';
     if (redirectUrl && redirectUrl.startsWith('https://') && !redirectUrl.includes('localhost') && !redirectUrl.includes('127.0.0.1')) {
       returnUrl = redirectUrl;
     }

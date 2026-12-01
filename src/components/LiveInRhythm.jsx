@@ -5,33 +5,22 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../context/CurrencyContext';
 import WishlistButton from './wishlist/WishlistButton';
-import { dummyMovies } from '../data/dummyMovies';
+import { usePublishedEvents } from '../hooks/usePublishedEvents';
+import { formatGstDateBadge, formatGstTime } from '../utils/dateUtils';
 
-const musicEvents = dummyMovies.map(m => ({
-  ...m,
-  date: "2026-07-31",
-  time: "20:00",
-  category: "CINEMA CONCERT"
-}));
-
-const formatDateParts = (dateString) => {
-  const date = new Date(dateString);
-  const month = date.toLocaleString('default', { month: 'short' }).toUpperCase();
-  const day = date.getDate();
-  return { day, month };
-};
-
-const formatTime = (timeString) => {
-  const [hours, minutes] = timeString.split(':');
-  let h = parseInt(hours, 10);
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  h = h % 12 || 12;
-  return `${h}:${minutes} ${ampm}`;
-};
+const formatDateParts = (dateString) => formatGstDateBadge(dateString);
+const formatTime = (timeString) => formatGstTime(timeString);
 
 const LiveInRhythm = () => {
   const { t } = useTranslation();
   const { formatPrice } = useCurrency();
+  const liveEvents = usePublishedEvents();
+  const musicEvents = liveEvents.map((m) => ({
+    ...m,
+    date: m.event_date || m.releaseDate || '31 July 2026',
+    time: m.start_time || '07:30 PM',
+    category: m.isSoldOut ? 'SOLD OUT' : 'CINEMA CONCERT',
+  }));
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);

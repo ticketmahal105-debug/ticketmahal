@@ -1,141 +1,16 @@
 import fs from 'fs';
 import path from 'path';
 import { dummyMovies } from '../../src/data/dummyMovies.js';
+import { VERIFIED_UAE_VENUES } from '../../src/data/verifiedVenues.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
 
-// Initial Venues
-const defaultVenues = [
-  {
-    id: 'venue-vox-moe',
-    name: 'Vox Cinemas, Mall of the Emirates',
-    address: 'Mall of the Emirates, Al Barsha',
-    area: 'Al Barsha',
-    city: 'Dubai',
-    emirate: 'Dubai',
-    country: 'United Arab Emirates',
-    description: 'Premier cinema destination featuring IMAX laser and luxury dining lounges.',
-    entry_instructions: 'Level 2, near food court. Please present digital QR ticket at usher stand.',
-    map_url: 'https://maps.google.com/?q=Vox+Cinemas+Mall+of+the+Emirates',
-    capacity: 450,
-    doors_open: '30 mins before showtime',
-    status: 'active',
-    created_at: '2026-01-10T08:00:00.000Z'
-  },
-  {
-    id: 'venue-roxy-citywalk',
-    name: 'Roxy Cinemas, City Walk',
-    address: 'City Walk, Al Safa',
-    area: 'City Walk',
-    city: 'Dubai',
-    emirate: 'Dubai',
-    country: 'United Arab Emirates',
-    description: 'Boutique cinematic luxury with plush reclining diamond armchairs.',
-    entry_instructions: 'Main concourse City Walk. Valet parking available at gate 2.',
-    map_url: 'https://maps.google.com/?q=Roxy+Cinemas+City+Walk',
-    capacity: 350,
-    doors_open: '30 mins before showtime',
-    status: 'active',
-    created_at: '2026-01-10T08:00:00.000Z'
-  },
-  {
-    id: 'venue-reel-dubaimall',
-    name: 'Reel Cinemas, Dubai Mall',
-    address: 'The Dubai Mall, Downtown Dubai',
-    area: 'Downtown Dubai',
-    city: 'Dubai',
-    emirate: 'Dubai',
-    country: 'United Arab Emirates',
-    description: 'One of the world’s largest megaplexes overlooking the Dubai Fountain.',
-    entry_instructions: 'Level 2, Parking Cinema P7. Show digital ticket for fast-track entry.',
-    map_url: 'https://maps.google.com/?q=Reel+Cinemas+The+Dubai+Mall',
-    capacity: 500,
-    doors_open: '30 mins before showtime',
-    status: 'active',
-    created_at: '2026-01-10T08:00:00.000Z'
-  },
-  {
-    id: 'venue-cinema-city',
-    name: 'Cinema City, Fountain Views',
-    address: 'Downtown Dubai, Sheikh Mohammed Bin Rashid Blvd',
-    area: 'Downtown Dubai',
-    city: 'Dubai',
-    emirate: 'Dubai',
-    country: 'United Arab Emirates',
-    description: 'Sophisticated entertainment lounge with licensed cinema auditoriums.',
-    entry_instructions: 'Fountain Views Mall concourse level.',
-    map_url: 'https://maps.google.com/?q=Cinema+City+Fountain+Views',
-    capacity: 280,
-    doors_open: '30 mins before showtime',
-    status: 'active',
-    created_at: '2026-01-10T08:00:00.000Z'
-  },
-  {
-    id: 'venue-novo-ibn',
-    name: 'Novo Cinemas, Ibn Battuta',
-    address: 'Ibn Battuta Mall, Jebel Ali',
-    area: 'Jebel Ali',
-    city: 'Dubai',
-    emirate: 'Dubai',
-    country: 'United Arab Emirates',
-    description: 'Iconic entertainment destination with immersive audio-visual tech.',
-    entry_instructions: 'China Court entrance, Ibn Battuta Mall.',
-    map_url: 'https://maps.google.com/?q=Novo+Cinemas+Ibn+Battuta',
-    capacity: 320,
-    doors_open: '30 mins before showtime',
-    status: 'active',
-    created_at: '2026-01-10T08:00:00.000Z'
-  },
-  {
-    id: 'venue-dubai-opera',
-    name: 'Dubai Opera',
-    address: 'Sheikh Mohammed bin Rashid Blvd, Downtown Dubai',
-    area: 'Downtown Dubai',
-    city: 'Dubai',
-    emirate: 'Dubai',
-    country: 'United Arab Emirates',
-    description: 'The definitive performing arts centre of the UAE, hosting world-class operas, ballets, and concerts.',
-    entry_instructions: 'Black tie / smart casual attire recommended. Doors close promptly at event start time.',
-    map_url: 'https://maps.google.com/?q=Dubai+Opera',
-    capacity: 2000,
-    doors_open: '60 mins before curtain call',
-    status: 'active',
-    created_at: '2026-01-10T08:00:00.000Z'
-  },
-  {
-    id: 'venue-cocacola-arena',
-    name: 'Coca-Cola Arena',
-    address: 'City Walk, Al Wasl',
-    area: 'City Walk',
-    city: 'Dubai',
-    emirate: 'Dubai',
-    country: 'United Arab Emirates',
-    description: 'The Middle East’s biggest multipurpose indoor entertainment venue.',
-    entry_instructions: 'Gates open 90 mins before show. Security bag check enforced.',
-    map_url: 'https://maps.google.com/?q=Coca-Cola+Arena+Dubai',
-    capacity: 17000,
-    doors_open: '90 mins before event',
-    status: 'active',
-    created_at: '2026-01-10T08:00:00.000Z'
-  },
-  {
-    id: 'venue-etihad-arena',
-    name: 'Etihad Arena',
-    address: 'Yas Bay Waterfront, Yas Island',
-    area: 'Yas Island',
-    city: 'Abu Dhabi',
-    emirate: 'Abu Dhabi',
-    country: 'United Arab Emirates',
-    description: 'Award-winning entertainment arena located on the vibrant Yas Bay Waterfront.',
-    entry_instructions: 'Grand concourse entry via Waterfront promenade.',
-    map_url: 'https://maps.google.com/?q=Etihad+Arena+Abu+Dhabi',
-    capacity: 18000,
-    doors_open: '90 mins before event',
-    status: 'active',
-    created_at: '2026-01-10T08:00:00.000Z'
-  }
-];
+// Initial Venues synced from verified UAE venue metadata
+const defaultVenues = VERIFIED_UAE_VENUES.map((v) => ({
+  ...v,
+  created_at: '2026-01-10T08:00:00.000Z'
+}));
 
 // Initial Categories
 const defaultCategories = [
@@ -268,6 +143,8 @@ function buildInitialEvents() {
     venue_name: m.venue,
     city: m.city || 'Dubai',
     event_date: m.releaseDate,
+    schedule_type: 'ongoing_cinema',
+    organizer_verified: false, // Flagged for owner schedule confirmation
     start_time: '07:30 PM',
     end_time: '10:00 PM',
     doors_open: '07:00 PM',
@@ -279,6 +156,11 @@ function buildInitialEvents() {
     organizer: 'Ticket Mahal Live Entertainment',
     starting_price: Number(m.startingPrice) || 120,
     currency: m.currency || 'AED',
+    vat_inclusive: false,
+    vat_rate: 0.05,
+    service_fee: 0,
+    entry_instructions: 'Present your valid digital QR E-Ticket upon arrival at the cinema entrance.',
+    terms_and_conditions: 'Tickets are valid only for the specified screening date and showtime. Subject to Ticket Mahal Terms & Conditions and Refund Policy.',
     status: 'published',
     featured: m.badge === 'BLOCKBUSTER' || m.demandStatus === 'MOST BOOKED',
     created_at: '2026-01-10T08:00:00.000Z',
@@ -301,7 +183,7 @@ const store = {
   promoCodes: [...defaultPromoCodes]
 };
 
-// Load existing data from store.json
+// Load existing data from store.json and enrich missing coordinates/tax defaults
 try {
   if (fs.existsSync(STORE_FILE)) {
     const raw = fs.readFileSync(STORE_FILE, 'utf8');
@@ -309,8 +191,29 @@ try {
     if (Array.isArray(parsed.bookings)) store.bookings = parsed.bookings;
     if (Array.isArray(parsed.tickets)) store.tickets = parsed.tickets;
     if (Array.isArray(parsed.activities)) store.activities = parsed.activities;
-    if (Array.isArray(parsed.events) && parsed.events.length > 0) store.events = parsed.events;
-    if (Array.isArray(parsed.venues) && parsed.venues.length > 0) store.venues = parsed.venues;
+    if (Array.isArray(parsed.events) && parsed.events.length > 0) {
+      store.events = parsed.events.map((ev) => ({
+        vat_inclusive: false,
+        vat_rate: 0.05,
+        service_fee: 0,
+        ...ev
+      }));
+    }
+    if (Array.isArray(parsed.venues) && parsed.venues.length > 0) {
+      store.venues = parsed.venues.map((v) => {
+        const def = defaultVenues.find((dv) => dv.id === v.id || dv.name?.toLowerCase() === v.name?.toLowerCase());
+        return def
+          ? {
+              ...def,
+              ...v,
+              latitude: v.latitude ?? def.latitude,
+              longitude: v.longitude ?? def.longitude,
+              address: v.address || def.address,
+              map_url: v.map_url && !v.map_url.includes('maps.google.com/?q=') ? v.map_url : def.map_url
+            }
+          : v;
+      });
+    }
     if (Array.isArray(parsed.categories) && parsed.categories.length > 0) store.categories = parsed.categories;
     if (Array.isArray(parsed.promoCodes) && parsed.promoCodes.length > 0) store.promoCodes = parsed.promoCodes;
   }

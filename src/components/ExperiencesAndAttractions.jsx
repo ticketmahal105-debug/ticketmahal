@@ -5,21 +5,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../context/CurrencyContext';
 import WishlistButton from './wishlist/WishlistButton';
-import { dummyMovies } from '../data/dummyMovies';
-
-const experiencesData = dummyMovies.map(m => ({
-  ...m,
-  category: "CINEMA EXPERIENCE",
-  filterCategory: "INDOOR",
-  location: m.venue,
-  city: "Dubai",
-  fullLocation: `${m.venue} · Dubai`,
-  duration: m.runtime,
-  environment: "Indoor Cinema",
-  audience: "All Ages",
-  availabilityType: "Daily Showtimes",
-  quickFact: `IMDb ${m.imdbRating} • ${m.certificate}`
-}));
+import { usePublishedEvents } from '../hooks/usePublishedEvents';
 
 const filterCategories = [
   { id: "ALL", label: "ALL EXPERIENCES" },
@@ -33,6 +19,20 @@ const filterCategories = [
 export default function ExperiencesAndAttractions() {
   const { t } = useTranslation();
   const { formatPrice } = useCurrency();
+  const liveEvents = usePublishedEvents();
+  const experiencesData = liveEvents.map((m) => ({
+    ...m,
+    category: m.isSoldOut ? 'SOLD OUT' : 'CINEMA EXPERIENCE',
+    filterCategory: 'INDOOR',
+    location: m.venue,
+    city: m.city || 'Dubai',
+    fullLocation: `${m.venue} · ${m.city || 'Dubai'}`,
+    duration: m.runtime || m.duration || '2h 15m',
+    environment: 'Indoor Cinema',
+    audience: 'All Ages',
+    availabilityType: m.isSoldOut ? 'Sold Out' : 'Daily Showtimes',
+    quickFact: m.imdbRating ? `IMDb ${m.imdbRating} • ${m.certificate || 'PG-13'}` : (m.certificate || 'Featured'),
+  }));
   const [activeFilter, setActiveFilter] = useState("ALL");
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);

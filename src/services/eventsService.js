@@ -79,14 +79,24 @@ export const getAdminEventById = async (id) => {
     console.warn('[eventsService] Server API single event notice:', err.message);
   }
 
-  // 2. Supabase Fallback
+  // 2. Supabase Fallback (safe parameterized separate equality queries; never interpolates raw unvalidated characters into .or())
   try {
-    const { data, error } = await supabase
-      .from('events')
-      .select('*, ticket_types(*)')
-      .or(`id.eq.${id},slug.eq.${id}`)
-      .single();
-    if (!error && data) return { data, error: null };
+    const safeId = String(id || '').trim().slice(0, 128);
+    if (safeId && /^[a-zA-Z0-9_-]+$/.test(safeId)) {
+      const bySlug = await supabase
+        .from('events')
+        .select('*, ticket_types(*)')
+        .eq('slug', safeId)
+        .maybeSingle();
+      if (!bySlug.error && bySlug.data) return { data: bySlug.data, error: null };
+
+      const byId = await supabase
+        .from('events')
+        .select('*, ticket_types(*)')
+        .eq('id', safeId)
+        .maybeSingle();
+      if (!byId.error && byId.data) return { data: byId.data, error: null };
+    }
   } catch (_) {}
 
   // 3. Catalog Fallback

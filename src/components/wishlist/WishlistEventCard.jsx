@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useWishlist } from '../../hooks/useWishlist';
+import { formatGstDate, formatGstTime } from '../../utils/dateUtils';
+import { evaluateEventAvailability } from '../../utils/availabilityUtils';
 
 const WishlistEventCard = ({ event, onSelectTickets }) => {
   const navigate = useNavigate();
@@ -38,30 +40,15 @@ const WishlistEventCard = ({ event, onSelectTickets }) => {
     }
   };
 
-  const formatDate = (dateStr) => {
-    if (!dateStr) return null;
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString('en-US', {
-      weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'
-    });
-  };
+  const formatDate = (dateStr) => (dateStr ? formatGstDate(dateStr) : null);
+  const formatTime = (timeStr) => (timeStr ? `${formatGstTime(timeStr)} GST` : null);
 
-  const formatTime = (timeStr) => {
-    if (!timeStr) return null;
-    if (timeStr.includes('AM') || timeStr.includes('PM')) return timeStr;
-    const [h, m] = timeStr.split(':');
-    if (!h) return timeStr;
-    const d = new Date();
-    d.setHours(+h, +m || 0);
-    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-  };
-
-  // Status handling
+  // Authoritative status handling (including date-based expiry and sold-out)
+  const avail = evaluateEventAvailability(event);
   const status = (event.status || 'published').toLowerCase();
-  const isSoldOut = status === 'sold_out' || status === 'soldout';
-  const isCancelled = status === 'cancelled';
-  const isCompleted = status === 'completed';
+  const isSoldOut = status === 'sold_out' || status === 'soldout' || avail.isSoldOut;
+  const isCancelled = status === 'cancelled' || avail.isCancelled;
+  const isCompleted = status === 'completed' || avail.isPastOrEnded;
   const isUnavailable = isSoldOut || isCancelled || isCompleted;
 
   const getStatusBadge = () => {

@@ -5,26 +5,30 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../context/CurrencyContext';
 import WishlistButton from './wishlist/WishlistButton';
-import { dummyMovies } from '../data/dummyMovies';
-
-const theatrePlays = dummyMovies.map((m, idx) => ({
-  ...m,
-  genre: m.genre.split(',')[0],
-  language: m.language.split(',')[0],
-  languageCode: "EN",
-  startDate: m.releaseDate.substring(0, 6).toUpperCase(),
-  endDate: "LIMITED RUN",
-  fullDate: m.releaseDate,
-  dateStubMonth: m.releaseDate.substring(0, 6).toUpperCase(),
-  time: "8:00 PM",
-  status: "Premiering Soon",
-  actNumber: `ACT 0${idx + 1}`,
-  showsCount: "DAILY SHOWTIMES"
-}));
+import { usePublishedEvents } from '../hooks/usePublishedEvents';
+import { formatGstDate, formatGstDateBadge, formatGstTime } from '../utils/dateUtils';
 
 export default function TheatreAndPlays() {
   const { t } = useTranslation();
   const { formatPrice } = useCurrency();
+  const liveEvents = usePublishedEvents();
+  const theatrePlays = liveEvents.map((m, idx) => {
+    const badge = formatGstDateBadge(m.event_date || m.releaseDate);
+    return {
+      ...m,
+      genre: (m.genre || m.category || 'FEATURE').split(',')[0],
+      language: (m.language || 'English').split(',')[0],
+      languageCode: 'EN',
+      startDate: `${badge.day} ${badge.month}`,
+      endDate: m.isSoldOut ? 'SOLD OUT' : 'LIMITED RUN',
+      fullDate: formatGstDate(m.event_date || m.releaseDate),
+      dateStubMonth: `${badge.day} ${badge.month}`,
+      time: formatGstTime(m.start_time || '07:30 PM'),
+      status: m.isSoldOut ? 'SOLD OUT' : 'Premiering Soon',
+      actNumber: `ACT 0${idx + 1}`,
+      showsCount: 'DAILY SHOWTIMES',
+    };
+  });
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);

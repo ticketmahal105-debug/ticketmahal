@@ -3,29 +3,15 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, MapPin, Calendar, Clock, User, Download, ShieldCheck } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { downloadTicketPdf } from '../../utils/ticketPdfGenerator';
+import { formatGstDate, formatGstTime } from '../../utils/dateUtils';
 
 const TicketDetailsModal = ({ ticket, user, onClose }) => {
   if (!ticket || typeof document === 'undefined') return null;
 
   const event = ticket.events;
 
-  const formatDate = (dateStr) => {
-    if (!dateStr) return '—';
-    return new Date(dateStr).toLocaleDateString('en-US', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-  };
-
-  const formatTime = (timeStr) => {
-    if (!timeStr) return '—';
-    const [h, m] = timeStr.split(':');
-    const d = new Date();
-    d.setHours(+h, +m);
-    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-  };
+  const formatDate = (dateStr) => formatGstDate(dateStr);
+  const formatTime = (timeStr) => (timeStr ? `${formatGstTime(timeStr)} GST` : '—');
 
   const getFullName = () => {
     const first = user?.user_metadata?.first_name || '';

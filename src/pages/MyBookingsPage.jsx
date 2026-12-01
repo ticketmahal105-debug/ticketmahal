@@ -7,6 +7,7 @@ import ProfileSidebar from '../components/profile/ProfileSidebar';
 import BookingCard from '../components/bookings/BookingCard';
 import BookingEmptyState from '../components/bookings/BookingEmptyState';
 import BookingSkeleton from '../components/bookings/BookingSkeleton';
+import { evaluateEventAvailability } from '../utils/availabilityUtils';
 
 const FILTERS = ['all', 'upcoming', 'completed', 'cancelled'];
 const FILTER_LABELS = { all: 'All', upcoming: 'Upcoming', completed: 'Completed', cancelled: 'Cancelled' };
@@ -56,16 +57,22 @@ const MyBookingsPage = () => {
       case 'upcoming':
         return filtered.filter(b => {
           if (b.booking_status !== 'confirmed') return false;
-          if (!b.events?.event_date) return false;
-          return new Date(b.events.event_date) >= now;
-        }).sort((a, b) => new Date(a.events?.event_date) - new Date(b.events?.event_date));
-        
+          if (b.events) {
+            const avail = evaluateEventAvailability(b.events);
+            return !avail.isPastOrEnded && !avail.isCancelled;
+          }
+          return true;
+        });
+
       case 'completed':
         return filtered.filter(b => {
           if (b.booking_status === 'completed') return true;
           if (b.booking_status === 'cancelled' || b.booking_status === 'refunded') return false;
-          if (!b.events?.event_date) return false;
-          return new Date(b.events.event_date) < now;
+          if (b.events) {
+            const avail = evaluateEventAvailability(b.events);
+            return avail.isPastOrEnded;
+          }
+          return false;
         });
 
       case 'cancelled':

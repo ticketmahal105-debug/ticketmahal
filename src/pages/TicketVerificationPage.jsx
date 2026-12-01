@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { CheckCircle2, XCircle, AlertTriangle, Clock, MapPin, Calendar, User, ShieldCheck } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import { formatGstFull } from '../utils/dateUtils';
 
 /**
  * Ticket Mahal Official Scanner & Verification Page
@@ -97,7 +98,7 @@ export default function TicketVerificationPage() {
               </p>
               {data?.checkedInAt && (
                 <p className="text-xs text-ticket-charcoal/50 mt-2 font-mono">
-                  First Scanned: {new Date(data.checkedInAt).toLocaleString()}
+                  First Scanned: {formatGstFull(data.checkedInAt)}
                 </p>
               )}
 

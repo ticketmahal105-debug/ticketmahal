@@ -4,7 +4,7 @@ import {
   User, Receipt, Ticket, Activity, X, Eye, ExternalLink, ShieldAlert 
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { formatGstDateTime } from '../../utils/dateUtils';
+import { formatGstDate, formatGstDateTime } from '../../utils/dateUtils';
 
 const AdminUsers = () => {
   const [users, setUsers] = useState([]);
@@ -287,7 +287,7 @@ const AdminUsers = () => {
                       AED {u.total_spend.toLocaleString()}
                     </td>
                     <td className="px-6 py-4 text-xs text-ticket-charcoal/50 whitespace-nowrap align-middle">
-                      {u.last_booking ? new Date(u.last_booking).toLocaleDateString() : '—'}
+                      {u.last_booking ? formatGstDate(u.last_booking) : '—'}
                     </td>
                     <td className="px-6 py-4 text-right whitespace-nowrap align-middle">
                       <button

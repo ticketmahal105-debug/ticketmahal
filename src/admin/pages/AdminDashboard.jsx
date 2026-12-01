@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DollarSign, Receipt, Ticket, Users, Calendar, ArrowRight, ShieldCheck, FileSpreadsheet, CheckCircle2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { formatGstTime } from '../../utils/dateUtils';
 import { getAllBookingsAdmin } from '../../services/bookingsService';
 import { getAdminEvents } from '../../services/eventsService';
 import { getWishlistAnalyticsAdmin } from '../../services/wishlistService';
@@ -339,7 +340,7 @@ const AdminDashboard = () => {
                           {act.customer || 'Customer'}
                         </p>
                         <span className="text-[10px] text-ticket-charcoal/40 whitespace-nowrap">
-                          {act.timestamp ? new Date(act.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                          {act.timestamp ? `${formatGstTime(act.timestamp)} GST` : ''}
                         </span>
                       </div>
                       <p className="text-[11px] text-ticket-burgundy font-medium truncate">

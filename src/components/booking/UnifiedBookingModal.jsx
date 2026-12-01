@@ -15,18 +15,9 @@ import { saveLocalTickets } from '../../services/ticketsService';
 import { saveLocalBookings } from '../../services/bookingsService';
 import { downloadTicketPdf } from '../../utils/ticketPdfGenerator';
 import { CONTACT_CONFIG } from '../../config/contactConfig';
-
-// Default Data-Driven Cinema Layout Rows
-const DEFAULT_ROWS = [
-  { row: 'H', tier: 'VIP', seats: 10, offset: 50 },
-  { row: 'G', tier: 'VIP', seats: 12, offset: 50 },
-  { row: 'F', tier: 'Premium', seats: 14, offset: 20 },
-  { row: 'E', tier: 'Premium', seats: 14, offset: 20 },
-  { row: 'D', tier: 'Premium', seats: 14, offset: 20 },
-  { row: 'C', tier: 'Standard', seats: 14, offset: 0 },
-  { row: 'B', tier: 'Standard', seats: 14, offset: 0 },
-  { row: 'A', tier: 'Standard', seats: 12, offset: 0 },
-];
+import { buildSeatRowsForEvent, calculateOrderTotals, toFils } from '../../utils/pricingUtils';
+import { evaluateEventAvailability } from '../../utils/availabilityUtils';
+import { formatGstDate, formatGstTime } from '../../utils/dateUtils';
 
 export default function UnifiedBookingModal({
   isOpen,
@@ -177,25 +168,40 @@ export default function UnifiedBookingModal({
 
   if (!isOpen || !movie) return null;
 
-  // Authoritative dynamic tier pricing calculation
-  const getSeatTier = (seatId) => {
+  // Authoritative dynamic ticket category & row pricing calculation (no hardcoded Standard/Premium/VIP)
+  const seatRows = buildSeatRowsForEvent(movie);
+  const availability = evaluateEventAvailability(movie, {
+    soldSeats,
+    activeHeldSeats: heldSeats,
+    showtime: selectedShowtime,
+  });
+
+  const getRowConfig = (seatId) => {
     const row = seatId?.charAt(0);
-    const rowConfig = DEFAULT_ROWS.find(r => r.row === row);
-    return rowConfig?.tier || 'Standard';
+    return seatRows.find((r) => r.row === row) || seatRows[seatRows.length - 1];
+  };
+
+  const getSeatTier = (seatId) => {
+    return getRowConfig(seatId)?.tier || 'Standard Admission';
   };
 
   const calculateSeatPrice = (seatId) => {
-    const tier = getSeatTier(seatId);
-    let addon = 0;
-    if (tier === 'VIP') addon = 100;
-    else if (tier === 'Premium') addon = 40;
-    return (movie.startingPrice || 120) + addon;
+    const cfg = getRowConfig(seatId);
+    return cfg ? Number(cfg.price) : Number(movie.startingPrice || 120);
   };
 
-  const subtotal = selectedSeats.reduce((sum, s) => sum + calculateSeatPrice(s), 0);
-  const taxableAmount = Math.max(0, subtotal - promoDiscount);
-  const vat = Math.round(taxableAmount * 0.05 * 100) / 100;
-  const totalAmount = Math.round((taxableAmount + vat) * 100) / 100;
+  const orderTotals = calculateOrderTotals({
+    items: selectedSeats.map((s) => ({ price: calculateSeatPrice(s), quantity: 1 })),
+    discountFils: toFils(promoDiscount),
+    vatInclusive: Boolean(movie.vat_inclusive),
+    vatRate: Number(movie.vat_rate ?? 0.05),
+    serviceFeeFils: toFils(movie.service_fee ?? 0),
+  });
+
+  const subtotal = orderTotals.subtotalAed;
+  const vat = orderTotals.vatAed;
+  const serviceFee = orderTotals.feeAed;
+  const totalAmount = orderTotals.totalAed;
 
   const handleApplyPromo = async () => {
     if (!promoCodeInput.trim()) return;
@@ -574,19 +580,55 @@ export default function UnifiedBookingModal({
         {step === 'SEAT_SELECTION' && (
           <div className="p-6">
             {/* Showtime & Venue Info Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-4 p-4 mb-6 rounded-2xl bg-white border border-[#EDE3D5]/80 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-4 p-4 mb-4 rounded-2xl bg-white border border-[#EDE3D5]/80 text-xs">
               <div className="flex items-center gap-2 text-[#292725]">
                 <Calendar size={15} className="text-[#7A1F2B]" />
-                <span className="font-semibold">{movie.releaseDate}</span>
+                <span className="font-semibold">{formatGstDate(movie.event_date || movie.releaseDate)}</span>
                 <span className="text-neutral-300">•</span>
                 <Clock size={15} className="text-[#7A1F2B]" />
-                <span className="font-semibold">{selectedShowtime}</span>
+                <span className="font-semibold">{formatGstTime(selectedShowtime)} GST</span>
               </div>
               <div className="flex items-center gap-2 text-[#77736D]">
                 <MapPin size={15} className="text-[#7A1F2B]" />
                 <span>{movie.venue}, {movie.city}</span>
               </div>
             </div>
+
+            {/* Dynamic Category Pricing & Per-Category Sold Out Bar (QA #23 & #24) */}
+            <div className="flex flex-wrap items-center gap-2 mb-5">
+              {availability.categories.map((cat) => (
+                <div
+                  key={cat.id}
+                  className={`px-3 py-1.5 rounded-xl border text-[11px] flex items-center gap-2 ${
+                    cat.permanentlySoldOut
+                      ? 'bg-red-50 border-red-200 text-red-700'
+                      : cat.temporarilyHeldOnly
+                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                        : 'bg-white border-[#EDE3D5] text-[#292725]'
+                  }`}
+                >
+                  <span className="font-bold">{cat.name}</span>
+                  <span className="font-mono text-[#7A1F2B] font-semibold">
+                    {formatPrice(cat.price)}
+                  </span>
+                  <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-black/5">
+                    {cat.permanentlySoldOut
+                      ? 'SOLD OUT'
+                      : cat.temporarilyHeldOnly
+                        ? 'HELD'
+                        : `${cat.remainingAvailable} left`}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Unbookable / Temporarily Held Banner */}
+            {!availability.isBookable && availability.message && (
+              <div className="mb-4 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs flex items-center gap-2">
+                <AlertTriangle size={16} className="shrink-0" />
+                <span>{availability.message}</span>
+              </div>
+            )}
 
             {/* Error banner if any */}
             {seatConflictError && (
@@ -606,44 +648,48 @@ export default function UnifiedBookingModal({
               </div>
             </div>
 
-            {/* Seat Map Grid - Strictly preserved geometry and LTR */}
+            {/* Seat Map Grid - Dynamic rows bound to configured ticket_types */}
             <div className="space-y-2.5 max-w-xl mx-auto overflow-x-auto pb-4 seat-map-container ltr-lock" dir="ltr">
-              {DEFAULT_ROWS.map(({ row, tier, seats }) => (
-                <div key={row} className="flex items-center justify-center gap-2">
-                  <span className="w-5 text-right font-mono text-xs font-bold text-neutral-400">{row}</span>
-                  <div className="flex items-center gap-1.5">
-                    {Array.from({ length: seats }).map((_, idx) => {
-                      const seatNum = idx + 1;
-                      const seatId = `${row}${seatNum}`;
-                      const isSelected = selectedSeats.includes(seatId);
-                      const isSold = soldSeats.has(seatId);
-                      const isHeld = heldSeats.has(seatId);
+              {seatRows.map(({ row, tier, categoryId, seats }) => {
+                const catAvail = availability.categories.find((c) => c.id === categoryId);
+                const isCategorySoldOut = Boolean(catAvail?.permanentlySoldOut);
+                return (
+                  <div key={row} className="flex items-center justify-center gap-2">
+                    <span className="w-5 text-right font-mono text-xs font-bold text-neutral-400">{row}</span>
+                    <div className="flex items-center gap-1.5">
+                      {Array.from({ length: seats }).map((_, idx) => {
+                        const seatNum = idx + 1;
+                        const seatId = `${row}${seatNum}`;
+                        const isSelected = selectedSeats.includes(seatId);
+                        const isSold = soldSeats.has(seatId) || isCategorySoldOut;
+                        const isHeld = !isSold && heldSeats.has(seatId);
 
-                      let btnStyle = 'bg-white border-[#EDE3D5] text-[#292725] hover:border-[#7A1F2B] hover:shadow-xs';
-                      if (isSelected) {
-                        btnStyle = 'bg-[#7A1F2B] border-[#7A1F2B] text-white shadow-md font-bold scale-105';
-                      } else if (isSold) {
-                        btnStyle = 'bg-neutral-200/80 border-neutral-300 text-neutral-400 cursor-not-allowed line-through';
-                      } else if (isHeld) {
-                        btnStyle = 'bg-amber-100/70 border-amber-300 text-amber-700 cursor-not-allowed';
-                      }
+                        let btnStyle = 'bg-white border-[#EDE3D5] text-[#292725] hover:border-[#7A1F2B] hover:shadow-xs';
+                        if (isSelected) {
+                          btnStyle = 'bg-[#7A1F2B] border-[#7A1F2B] text-white shadow-md font-bold scale-105';
+                        } else if (isSold) {
+                          btnStyle = 'bg-neutral-200/80 border-neutral-300 text-neutral-400 cursor-not-allowed line-through';
+                        } else if (isHeld) {
+                          btnStyle = 'bg-amber-100/70 border-amber-300 text-amber-700 cursor-not-allowed';
+                        }
 
-                      return (
-                        <button
-                          key={seatId}
-                          onClick={() => handleToggleSeat(seatId)}
-                          disabled={isSold || isHeld}
-                          title={`${seatId} (${tier} - AED ${calculateSeatPrice(seatId)})`}
-                          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg border text-[11px] font-medium flex items-center justify-center transition-all duration-150 ${btnStyle}`}
-                        >
-                          {isSelected ? <Check size={12} strokeWidth={3} /> : seatNum}
-                        </button>
-                      );
-                    })}
+                        return (
+                          <button
+                            key={seatId}
+                            onClick={() => handleToggleSeat(seatId)}
+                            disabled={isSold || isHeld || !availability.isBookable}
+                            title={`${seatId} (${tier} - AED ${calculateSeatPrice(seatId)}${isCategorySoldOut ? ' - SOLD OUT' : ''})`}
+                            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg border text-[11px] font-medium flex items-center justify-center transition-all duration-150 ${btnStyle}`}
+                          >
+                            {isSelected ? <Check size={12} strokeWidth={3} /> : seatNum}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span className="w-5 text-left font-mono text-xs font-bold text-neutral-400">{row}</span>
                   </div>
-                  <span className="w-5 text-left font-mono text-xs font-bold text-neutral-400">{row}</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Legend */}
@@ -986,7 +1032,7 @@ export default function UnifiedBookingModal({
                     </p>
                   </div>
                   <div className="text-xs font-semibold text-[#7A1F2B]">
-                    {movie.releaseDate} • {selectedShowtime}
+                    {formatGstDate(movie.event_date || movie.releaseDate)} • {formatGstTime(selectedShowtime)} GST
                   </div>
                 </div>
               </div>
@@ -1074,7 +1120,9 @@ export default function UnifiedBookingModal({
                     </div>
                   )}
                   <div className="flex justify-between text-neutral-600">
-                    <span>{t('booking.vat')}:</span>
+                    <span>
+                      {orderTotals.vatInclusive ? `${t('booking.vat')} (Included):` : `${t('booking.vat')}:`}
+                    </span>
                     <span className="font-mono">
                       {formatPrice(vat)}
                       {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">(AED {vat})</span>}
@@ -1082,7 +1130,13 @@ export default function UnifiedBookingModal({
                   </div>
                   <div className="flex justify-between text-neutral-600">
                     <span>{t('booking.bookingFee')}:</span>
-                    <span className="text-emerald-700 font-bold">{t('booking.freeFee')}</span>
+                    {serviceFee > 0 ? (
+                      <span className="font-mono font-semibold text-neutral-800">
+                        {formatPrice(serviceFee)}
+                      </span>
+                    ) : (
+                      <span className="text-emerald-700 font-bold">{t('booking.freeFee')}</span>
+                    )}
                   </div>
                   <div className="flex justify-between text-base font-bold text-[#292725] pt-2 border-t border-[#EDE3D5]">
                     <span>{isConverted ? t('booking.indicativeTotal') : t('booking.total')}:</span>
@@ -1183,7 +1237,7 @@ export default function UnifiedBookingModal({
               </div>
               <div className="flex justify-between">
                 <span className="text-neutral-500">{t('booking.showtime')}:</span>
-                <span className="font-semibold">{movie.releaseDate} • {selectedShowtime}</span>
+                <span className="font-semibold">{formatGstDate(movie.event_date || movie.releaseDate)} • {formatGstTime(selectedShowtime)} GST</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-neutral-500">{t('booking.seats')}:</span>

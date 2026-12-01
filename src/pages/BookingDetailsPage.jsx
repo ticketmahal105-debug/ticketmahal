@@ -9,6 +9,7 @@ import BookingStatusBadge from '../components/bookings/BookingStatusBadge';
 import PaymentStatusBadge from '../components/bookings/PaymentStatusBadge';
 import PriceBreakdown from '../components/bookings/PriceBreakdown';
 import BookingTickets from '../components/bookings/BookingTickets';
+import { formatGstDate, formatGstTime, formatGstFull } from '../utils/dateUtils';
 
 const BookingDetailsPage = () => {
   const { bookingNumber } = useParams();
@@ -71,16 +72,8 @@ const BookingDetailsPage = () => {
   const event = booking.events;
   const currency = booking.currency || 'AED';
 
-  const formatDate = (dateStr) => {
-    if (!dateStr) return '—';
-    return new Date(dateStr).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-  };
-  const formatTime = (timeStr) => {
-    if (!timeStr) return null;
-    const [h, m] = timeStr.split(':');
-    const d = new Date(); d.setHours(+h, +m);
-    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-  };
+  const formatDate = (dateStr) => formatGstDate(dateStr);
+  const formatTime = (timeStr) => (timeStr ? `${formatGstTime(timeStr)} GST` : null);
   
   const getFullName = () => {
     const first = user?.user_metadata?.first_name || '';
@@ -104,7 +97,7 @@ const BookingDetailsPage = () => {
                 Booking <span className="font-mono text-2xl">{booking.booking_number}</span>
               </h1>
               <p className="text-sm text-ticket-charcoal/50 mt-1 font-mono">
-                Booked on {new Date(booking.created_at).toLocaleString('en-US', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                Booked on {formatGstFull(booking.purchased_at || booking.created_at)}
               </p>
             </div>
             <div className="flex items-center gap-2">

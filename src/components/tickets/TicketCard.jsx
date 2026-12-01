@@ -1,27 +1,13 @@
 import { motion } from 'framer-motion';
 import { MapPin, Calendar, Clock } from 'lucide-react';
 import TicketStatusBadge from './TicketStatusBadge';
+import { formatGstDate, formatGstTime } from '../../utils/dateUtils';
 
 const TicketCard = ({ ticket, onView }) => {
   const event = ticket.events;
 
-  const formatDate = (dateStr) => {
-    if (!dateStr) return '—';
-    return new Date(dateStr).toLocaleDateString('en-US', {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-  };
-
-  const formatTime = (timeStr) => {
-    if (!timeStr) return null;
-    const [h, m] = timeStr.split(':');
-    const d = new Date();
-    d.setHours(+h, +m);
-    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-  };
+  const formatDate = (dateStr) => formatGstDate(dateStr);
+  const formatTime = (timeStr) => (timeStr ? `${formatGstTime(timeStr)} GST` : null);
 
   return (
     <motion.div

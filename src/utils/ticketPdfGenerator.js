@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
+import { formatGstDate, formatGstTime } from './dateUtils';
 
 /**
  * Generates and downloads a luxury Ticket Mahal PDF Ticket Pass.
@@ -19,8 +20,8 @@ export async function downloadTicketPdf({ ticket, booking, user }) {
   const eventTitle = event.event_name || event.title || 'Event Admission';
   const venue = event.venue_name || event.venue || 'Ticket Mahal Main Stage';
   const city = event.city || 'Dubai';
-  const showtime = event.start_time || booking?.showtime || '07:30 PM';
-  const eventDate = event.event_date || event.date || 'Upcoming';
+  const showtime = `${formatGstTime(event.start_time || booking?.showtime || '07:30 PM')} GST`;
+  const eventDate = formatGstDate(event.event_date || event.date) || 'Upcoming';
   const ticketType = ticket.ticket_type || 'Standard Admission';
   const holderName = ticket.customer_name || 
     booking?.customer_name ||

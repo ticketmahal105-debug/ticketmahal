@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, MapPin, ChevronDown, X, Globe, ArrowRight, Loader2 } from 'lucide-react';
+import { Search, MapPin, ChevronDown, X, Globe, ArrowRight, Loader2, AlertTriangle } from 'lucide-react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
 import { useCurrency } from '../context/CurrencyContext';
-import { searchEvents, highlightMatch } from '../services/searchService';
+import { useLocationContext } from '../context/LocationContext';
+import { searchEvents, highlightMatch, sanitizeSearchQuery, MAX_SEARCH_QUERY_LENGTH } from '../services/searchService';
 import AuthModal from './auth/AuthModal';
 import UserMenu from './UserMenu';
 import LanguageCurrencySelector from './LanguageCurrencySelector';
@@ -16,7 +17,6 @@ const Navbar = () => {
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [locationOpen, setLocationOpen] = useState(false);
-  const [selectedLocation, setSelectedLocation] = useState('Dubai');
   const [authOpen, setAuthOpen] = useState(false);
   const [burgerOpen, setBurgerOpen] = useState(false);
   const [returnPath, setReturnPath] = useState(null);
@@ -25,6 +25,7 @@ const Navbar = () => {
   const [suggestions, setSuggestions] = useState([]);
   const [totalSearchCount, setTotalSearchCount] = useState(0);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState(null);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [mobileSearchFocused, setMobileSearchFocused] = useState(false);
 
@@ -32,6 +33,7 @@ const Navbar = () => {
   const isRtl = i18n.language?.startsWith('ar');
   const { user, loading } = useAuth();
   const { formatPrice } = useCurrency();
+  const { selectedLocation, setSelectedLocation, locations } = useLocationContext();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -52,16 +54,18 @@ const Navbar = () => {
 
   // Debounced live search autocomplete
   useEffect(() => {
-    const trimmed = searchQuery.trim();
+    const trimmed = sanitizeSearchQuery(searchQuery);
     if (!trimmed) {
       setSuggestions([]);
       setTotalSearchCount(0);
       setSearchLoading(false);
+      setSearchError(null);
       setSelectedIndex(-1);
       return;
     }
 
     setSearchLoading(true);
+    setSearchError(null);
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
@@ -72,11 +76,18 @@ const Navbar = () => {
           location: selectedLocation,
           limit: 6
         });
-        setSuggestions(res.results || []);
-        setTotalSearchCount(res.allLocationCount || res.totalCount || 0);
+        if (res.error) {
+          setSearchError(res.error);
+          setSuggestions([]);
+          setTotalSearchCount(0);
+        } else {
+          setSuggestions(res.results || []);
+          setTotalSearchCount(res.allLocationCount || res.totalCount || 0);
+        }
         setSelectedIndex(-1);
       } catch (err) {
         console.error('[Navbar] Autocomplete search error:', err);
+        setSearchError('Unable to reach search service right now. Please try again.');
         setSuggestions([]);
       } finally {
         setSearchLoading(false);
@@ -158,11 +169,14 @@ const Navbar = () => {
 
   const handleSearchSubmit = (e) => {
     if (e) e.preventDefault();
-    const q = searchQuery.trim();
+    const q = sanitizeSearchQuery(searchQuery);
     if (q) {
       setSearchFocused(false);
       setMobileSearchFocused(false);
-      navigate(`/search?q=${encodeURIComponent(q)}&location=${encodeURIComponent(selectedLocation)}`);
+      const cityParam = selectedLocation && selectedLocation !== 'All UAE Locations'
+        ? `&location=${encodeURIComponent(selectedLocation)}`
+        : '';
+      navigate(`/search?q=${encodeURIComponent(q)}${cityParam}`);
     }
   };
 
@@ -173,16 +187,21 @@ const Navbar = () => {
   };
 
   const handleQuickSearch = (term) => {
-    setSearchQuery(term);
+    const safeTerm = sanitizeSearchQuery(term);
+    setSearchQuery(safeTerm);
     setSearchFocused(false);
     setMobileSearchFocused(false);
-    navigate(`/search?q=${encodeURIComponent(term)}&location=${encodeURIComponent(selectedLocation)}`);
+    const cityParam = selectedLocation && selectedLocation !== 'All UAE Locations'
+      ? `&location=${encodeURIComponent(selectedLocation)}`
+      : '';
+    navigate(`/search?q=${encodeURIComponent(safeTerm)}${cityParam}`);
   };
 
   const handleClearSearch = (isMobile = false) => {
     setSearchQuery('');
     setSuggestions([]);
     setTotalSearchCount(0);
+    setSearchError(null);
     setSelectedIndex(-1);
     if (isMobile && mobileInputRef.current) {
       mobileInputRef.current.focus();
@@ -197,7 +216,20 @@ const Navbar = () => {
     navigate(`/category/${categorySlug}`);
   };
 
-  const locations = ['Dubai', 'Abu Dhabi', 'Sharjah', 'Ras Al Khaimah', 'Ajman', 'Al Ain'];
+  const handleLocationSelect = (loc) => {
+    setSelectedLocation(loc, true);
+    setLocationOpen(false);
+    if (location.pathname === '/search' || location.pathname === '/events') {
+      const next = new URLSearchParams(location.search);
+      next.delete('location');
+      if (loc && loc !== 'All UAE Locations' && loc !== 'All Cities') {
+        next.set('city', loc);
+      } else {
+        next.delete('city');
+      }
+      navigate(`${location.pathname}?${next.toString()}`, { replace: true });
+    }
+  };
 
   const menuItems = [
     { label: t('nav.home'), path: '/' },
@@ -227,6 +259,16 @@ const Navbar = () => {
               <div className="py-8 flex flex-col items-center justify-center text-ticket-charcoal/50 text-xs gap-2">
                 <Loader2 className="w-5 h-5 animate-spin text-ticket-gold" />
                 <span>Searching events...</span>
+              </div>
+            ) : searchError ? (
+              <div className="py-6 px-4 text-center space-y-2">
+                <AlertTriangle className="w-6 h-6 text-amber-500 mx-auto" />
+                <p className="text-xs sm:text-sm font-semibold text-ticket-charcoal">
+                  Search temporarily unavailable
+                </p>
+                <p className="text-[11px] text-ticket-charcoal/60 max-w-xs mx-auto">
+                  {searchError}
+                </p>
               </div>
             ) : suggestions.length > 0 ? (
               <div className="space-y-1.5">
@@ -284,6 +326,11 @@ const Navbar = () => {
                               <span className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider uppercase bg-ticket-ivory border border-ticket-beige text-ticket-burgundy shrink-0">
                                 {item.category}
                               </span>
+                              {item.isSoldOut && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider uppercase bg-red-100 text-red-700 border border-red-200 shrink-0">
+                                  SOLD OUT
+                                </span>
+                              )}
                               <span className="truncate">{item.releaseDate}</span>
                             </div>
                             <div className="flex items-center gap-1 mt-0.5 text-[11px] text-ticket-charcoal/50 truncate">
@@ -321,25 +368,34 @@ const Navbar = () => {
                 </div>
               </div>
             ) : (
-              <div className="py-6 px-4 text-center">
-                <p className="text-xs sm:text-sm font-semibold text-ticket-charcoal">
-                  No events found for "{searchQuery}"
+              <div className="py-6 px-4 text-center space-y-2">
+                <p className="text-xs sm:text-sm font-bold text-ticket-charcoal">
+                  No events found
                 </p>
-                <p className="text-[11px] text-ticket-charcoal/50 mt-1 max-w-xs mx-auto">
-                  Try searching by title, actor, director, genre, or venue.
+                <p className="text-[11px] text-ticket-charcoal/60 max-w-xs mx-auto leading-relaxed">
+                  We couldn't find any events matching "<span className="font-semibold text-ticket-charcoal">{sanitizeSearchQuery(searchQuery)}</span>". Try a different event name, venue or category.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchFocused(false);
-                    setMobileSearchFocused(false);
-                    navigate('/events');
-                  }}
-                  className="mt-3 text-xs font-semibold text-ticket-burgundy hover:underline inline-flex items-center gap-1"
-                >
-                  <span>Explore All Events</span>
-                  <ArrowRight size={12} className="rtl:rotate-180" />
-                </button>
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleClearSearch(isMobile)}
+                    className="px-3 py-1.5 rounded-xl bg-ticket-ivory border border-ticket-beige text-xs font-semibold text-ticket-charcoal hover:border-ticket-gold/60 transition-colors"
+                  >
+                    Clear Search
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchFocused(false);
+                      setMobileSearchFocused(false);
+                      navigate('/events');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-ticket-burgundy text-white text-xs font-semibold hover:bg-ticket-burgundy/90 transition-colors inline-flex items-center gap-1"
+                  >
+                    <span>Explore All Events</span>
+                    <ArrowRight size={12} className="rtl:rotate-180" />
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -445,6 +501,7 @@ const Navbar = () => {
                 <input
                   ref={desktopInputRef}
                   type="text"
+                  maxLength={MAX_SEARCH_QUERY_LENGTH}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onKeyDown={handleKeyDown}
@@ -511,10 +568,7 @@ const Navbar = () => {
                       className="absolute top-[calc(100%+8px)] right-0 w-56 bg-ticket-white border border-ticket-beige/80 rounded-2xl shadow-xl py-2 z-50 text-left"
                     >
                       <button
-                        onClick={() => {
-                          setSelectedLocation('Dubai');
-                          setLocationOpen(false);
-                        }}
+                        onClick={() => handleLocationSelect('Dubai')}
                         className="w-full text-left px-4 py-2.5 text-xs font-semibold text-ticket-burgundy hover:bg-ivory transition-colors flex items-center gap-2 border-b border-ticket-beige/40"
                       >
                         <MapPin size={12} /> Use my current location
@@ -522,10 +576,7 @@ const Navbar = () => {
                       {locations.map((loc) => (
                         <button
                           key={loc}
-                          onClick={() => {
-                            setSelectedLocation(loc);
-                            setLocationOpen(false);
-                          }}
+                          onClick={() => handleLocationSelect(loc)}
                           className={`w-full text-left px-4 py-2 text-sm transition-colors hover:bg-ivory ${selectedLocation === loc ? 'text-ticket-burgundy font-semibold' : 'text-ticket-charcoal/70'
                             }`}
                         >
@@ -581,6 +632,7 @@ const Navbar = () => {
               <input
                 ref={mobileInputRef}
                 type="text"
+                maxLength={MAX_SEARCH_QUERY_LENGTH}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={handleKeyDown}
@@ -617,16 +669,33 @@ const Navbar = () => {
               )}
             </AnimatePresence>
 
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 relative">
               {/* Mobile Compact Location */}
-              <button
-                onClick={() => setLocationOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-ticket-ivory border border-ticket-beige rounded-xl text-xs font-medium text-ticket-charcoal"
-              >
-                <MapPin size={12} className="text-ticket-burgundy" />
-                <span>{selectedLocation}</span>
-                <ChevronDown size={10} />
-              </button>
+              <div className="relative">
+                <button
+                  onClick={() => setLocationOpen(!locationOpen)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-ticket-ivory border border-ticket-beige rounded-xl text-xs font-medium text-ticket-charcoal"
+                >
+                  <MapPin size={12} className="text-ticket-burgundy" />
+                  <span>{selectedLocation}</span>
+                  <ChevronDown size={10} />
+                </button>
+                {locationOpen && (
+                  <div className="absolute left-0 top-[calc(100%+6px)] w-52 bg-ticket-white border border-ticket-beige rounded-2xl shadow-xl py-1.5 z-50 text-left">
+                    {locations.map((loc) => (
+                      <button
+                        key={loc}
+                        onClick={() => handleLocationSelect(loc)}
+                        className={`w-full text-left px-3.5 py-2 text-xs transition-colors hover:bg-ivory ${
+                          selectedLocation === loc ? 'text-ticket-burgundy font-bold' : 'text-ticket-charcoal/70'
+                        }`}
+                      >
+                        {loc}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               {/* Mobile Compact Language & Currency */}
               <div className="lg:hidden">

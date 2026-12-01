@@ -5,19 +5,20 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../context/CurrencyContext';
 import WishlistButton from './wishlist/WishlistButton';
-import { dummyMovies } from '../data/dummyMovies';
-
-const comedyShows = dummyMovies.map(m => ({
-  ...m,
-  date: `RELEASE • ${m.releaseDate}`,
-  time: "8:30 PM",
-  category: "MOVIE / COMEDY",
-  language: "EN"
-}));
+import { usePublishedEvents } from '../hooks/usePublishedEvents';
+import { formatGstDate, formatGstTime } from '../utils/dateUtils';
 
 const TheLaughLounge = () => {
   const { t } = useTranslation();
   const { formatPrice } = useCurrency();
+  const liveEvents = usePublishedEvents();
+  const comedyShows = liveEvents.map((m) => ({
+    ...m,
+    date: `UAE • ${formatGstDate(m.event_date || m.releaseDate)}`,
+    time: formatGstTime(m.start_time || '07:30 PM'),
+    category: m.isSoldOut ? 'SOLD OUT' : 'MOVIE / COMEDY',
+    language: m.language ? m.language.slice(0, 2).toUpperCase() : 'EN',
+  }));
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);

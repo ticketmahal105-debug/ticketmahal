@@ -10,6 +10,7 @@ import TicketCard from '../components/tickets/TicketCard';
 import TicketDetailsModal from '../components/tickets/TicketDetailsModal';
 import TicketsEmptyState from '../components/tickets/TicketsEmptyState';
 import TicketsSkeleton from '../components/tickets/TicketsSkeleton';
+import { evaluateEventAvailability } from '../utils/availabilityUtils';
 
 const FILTERS = ['all', 'upcoming', 'past', 'cancelled'];
 
@@ -52,14 +53,15 @@ const MyTicketsPage = () => {
   }, [selectedTicket]);
 
   const getFilteredTickets = () => {
-    const now = new Date();
     switch (filter) {
       case 'upcoming':
         return tickets.filter((t) => {
           if (t.status !== 'active' && t.status !== 'valid') return false;
-          const eventDate = t.events?.event_date || t.events?.releaseDate;
-          if (!eventDate || isNaN(new Date(eventDate).getTime())) return true; // Default to upcoming
-          return new Date(eventDate) >= now;
+          if (t.events) {
+            const avail = evaluateEventAvailability(t.events);
+            if (avail.isPastOrEnded || avail.isCancelled) return false;
+          }
+          return true;
         }).sort((a, b) => {
           const dA = new Date(a.events?.event_date || a.created_at || 0);
           const dB = new Date(b.events?.event_date || b.created_at || 0);
@@ -68,11 +70,13 @@ const MyTicketsPage = () => {
 
       case 'past':
         return tickets.filter((t) => {
-          if (t.status === 'cancelled') return false;
-          if (t.status === 'used' || t.status === 'expired') return true;
-          const eventDate = t.events?.event_date;
-          if (!eventDate || isNaN(new Date(eventDate).getTime())) return false;
-          return new Date(eventDate) < now;
+          if (t.status === 'cancelled' || t.status === 'refunded') return false;
+          if (t.status === 'used' || t.status === 'expired' || t.status === 'checked_in') return true;
+          if (t.events) {
+            const avail = evaluateEventAvailability(t.events);
+            if (avail.isPastOrEnded) return true;
+          }
+          return false;
         });
 
       case 'cancelled':

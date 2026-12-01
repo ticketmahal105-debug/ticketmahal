@@ -7,6 +7,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { downloadTicketPdf } from '../utils/ticketPdfGenerator';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import { formatGstDate, formatGstTime } from '../utils/dateUtils';
 
 /**
  * ViewTicketPage: Premium full digital E-Ticket view inspired directly by the reference format.
@@ -349,7 +350,7 @@ export default function ViewTicketPage() {
                   <div className="col-span-2">
                     <span className="text-[10px] uppercase font-semibold text-[#8F877C] block">Event Date & Time</span>
                     <span className="font-semibold text-[#1C1C1C]">
-                      {event?.event_date || 'Upcoming'} &bull; {event?.start_time || booking?.showtime || '07:30 PM'}
+                      {formatGstDate(event?.event_date || event?.date)} &bull; {formatGstTime(event?.start_time || booking?.showtime || '07:30 PM')} GST
                     </span>
                   </div>
 
@@ -425,7 +426,7 @@ export default function ViewTicketPage() {
                   </li>
                   <li className="flex items-start gap-1.5">
                     <span className="font-bold text-[#7A1F2B]">&bull;</span>
-                    <span><strong>Schedule:</strong> {event?.event_date || 'Upcoming'} | {event?.start_time || '07:30 PM'}</span>
+                    <span><strong>Schedule:</strong> {formatGstDate(event?.event_date || event?.date)} | {formatGstTime(event?.start_time || booking?.showtime || '07:30 PM')} GST</span>
                   </li>
                   <li className="flex items-start gap-1.5">
                     <span className="font-bold text-[#7A1F2B]">&bull;</span>

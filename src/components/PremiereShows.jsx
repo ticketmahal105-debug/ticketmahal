@@ -5,34 +5,27 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../context/CurrencyContext';
 import WishlistButton from './wishlist/WishlistButton';
-import { dummyMovies } from '../data/dummyMovies';
-
-const premiereExperiences = dummyMovies.map(m => ({
-  ...m,
-  premiereDate: "2026-07-31",
-  time: "20:00",
-  status: "COMING SOON",
-  badge: "Premiere"
-}));
+import { usePublishedEvents } from '../hooks/usePublishedEvents';
+import { formatGstDateBadge, formatGstTime } from '../utils/dateUtils';
 
 const formatPremiereDate = (dateString) => {
-  const date = new Date(dateString);
-  const month = date.toLocaleString('default', { month: 'short' }).toUpperCase();
-  const day = date.getDate();
-  return `${day} ${month}`;
+  const b = formatGstDateBadge(dateString);
+  return `${b.day} ${b.month}`;
 };
 
-const formatTime = (timeString) => {
-  const [hours, minutes] = timeString.split(':');
-  let h = parseInt(hours, 10);
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  h = h % 12 || 12;
-  return `${h}:${minutes} ${ampm}`;
-};
+const formatTime = (timeString) => formatGstTime(timeString);
 
 const PremiereShows = () => {
   const { t } = useTranslation();
   const { formatPrice } = useCurrency();
+  const liveEvents = usePublishedEvents();
+  const premiereExperiences = liveEvents.map((m) => ({
+    ...m,
+    premiereDate: m.event_date || m.releaseDate || '31 July 2026',
+    time: m.start_time || '07:30 PM',
+    status: m.isSoldOut ? 'SOLD OUT' : (m.statusBadge || 'COMING SOON'),
+    badge: m.isSoldOut ? 'SOLD OUT' : 'Premiere',
+  }));
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);

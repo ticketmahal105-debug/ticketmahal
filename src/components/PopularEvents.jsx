@@ -5,19 +5,20 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../context/CurrencyContext';
 import WishlistButton from './wishlist/WishlistButton';
-import { dummyMovies } from '../data/dummyMovies';
-
-const popularEventsList = dummyMovies.map((m, idx) => ({
-  ...m,
-  rank: (idx + 1).toString().padStart(2, '0'),
-  category: "MOVIES",
-  dateLine: `${m.releaseDate} • 7:30 PM`,
-  demandStatus: m.demandStatus || "HIGH DEMAND"
-}));
+import { usePublishedEvents } from '../hooks/usePublishedEvents';
+import { formatGstDate, formatGstTime } from '../utils/dateUtils';
 
 const PopularEvents = () => {
   const { t } = useTranslation();
   const { formatPrice } = useCurrency();
+  const liveEvents = usePublishedEvents();
+  const popularEventsList = liveEvents.map((m, idx) => ({
+    ...m,
+    rank: (idx + 1).toString().padStart(2, '0'),
+    category: (m.category || 'MOVIES').toUpperCase(),
+    dateLine: `${formatGstDate(m.event_date || m.releaseDate)} • ${formatGstTime(m.start_time || '07:30 PM')} GST`,
+    demandStatus: m.isSoldOut ? 'SOLD OUT' : (m.demandStatus || 'HIGH DEMAND'),
+  }));
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);

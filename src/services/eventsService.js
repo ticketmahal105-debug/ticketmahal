@@ -1,5 +1,5 @@
-import { supabase } from '../lib/supabase';
-import { dummyMovies } from '../data/dummyMovies';
+import { supabase } from '../lib/supabase.js';
+import { dummyMovies } from '../data/dummyMovies.js';
 
 function mapCatalogToAdminEvent(m) {
   return {

@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, MapPin, ChevronDown, X, Globe, ArrowRight } from 'lucide-react';
+import { Search, MapPin, ChevronDown, X, Globe, ArrowRight, Loader2 } from 'lucide-react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
+import { useCurrency } from '../context/CurrencyContext';
+import { searchEvents, highlightMatch } from '../services/searchService';
 import AuthModal from './auth/AuthModal';
 import UserMenu from './UserMenu';
 import LanguageCurrencySelector from './LanguageCurrencySelector';
@@ -19,14 +21,26 @@ const Navbar = () => {
   const [burgerOpen, setBurgerOpen] = useState(false);
   const [returnPath, setReturnPath] = useState(null);
 
+  // Search autocomplete state
+  const [suggestions, setSuggestions] = useState([]);
+  const [totalSearchCount, setTotalSearchCount] = useState(0);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [selectedIndex, setSelectedIndex] = useState(-1);
+  const [mobileSearchFocused, setMobileSearchFocused] = useState(false);
+
   const { t, i18n } = useTranslation();
   const isRtl = i18n.language?.startsWith('ar');
   const { user, loading } = useAuth();
+  const { formatPrice } = useCurrency();
   const location = useLocation();
   const navigate = useNavigate();
 
   const searchRef = useRef(null);
+  const desktopInputRef = useRef(null);
+  const mobileSearchRef = useRef(null);
+  const mobileInputRef = useRef(null);
   const locationRef = useRef(null);
+  const debounceTimerRef = useRef(null);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -35,6 +49,46 @@ const Navbar = () => {
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
+
+  // Debounced live search autocomplete
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSuggestions([]);
+      setTotalSearchCount(0);
+      setSearchLoading(false);
+      setSelectedIndex(-1);
+      return;
+    }
+
+    setSearchLoading(true);
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+
+    debounceTimerRef.current = setTimeout(async () => {
+      try {
+        const res = await searchEvents(trimmed, {
+          location: selectedLocation,
+          limit: 6
+        });
+        setSuggestions(res.results || []);
+        setTotalSearchCount(res.allLocationCount || res.totalCount || 0);
+        setSelectedIndex(-1);
+      } catch (err) {
+        console.error('[Navbar] Autocomplete search error:', err);
+        setSuggestions([]);
+      } finally {
+        setSearchLoading(false);
+      }
+    }, 280);
+
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, [searchQuery, selectedLocation]);
 
   // Handle auto-open auth modal from protected routes and preserve return path
   useEffect(() => {
@@ -63,6 +117,9 @@ const Navbar = () => {
       if (searchRef.current && !searchRef.current.contains(event.target)) {
         setSearchFocused(false);
       }
+      if (mobileSearchRef.current && !mobileSearchRef.current.contains(event.target)) {
+        setMobileSearchFocused(false);
+      }
       if (locationRef.current && !locationRef.current.contains(event.target)) {
         setLocationOpen(false);
       }
@@ -71,22 +128,72 @@ const Navbar = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleSearchSubmit = (e) => {
-    if (e) e.preventDefault();
-    if (searchQuery.trim()) {
+  const handleKeyDown = (e) => {
+    if (!searchFocused && !mobileSearchFocused) return;
+
+    if (e.key === 'ArrowDown') {
+      if (suggestions.length === 0) return;
+      e.preventDefault();
+      setSelectedIndex((prev) => (prev < suggestions.length - 1 ? prev + 1 : 0));
+    } else if (e.key === 'ArrowUp') {
+      if (suggestions.length === 0) return;
+      e.preventDefault();
+      setSelectedIndex((prev) => (prev > 0 ? prev - 1 : suggestions.length - 1));
+    } else if (e.key === 'Enter') {
+      if (selectedIndex >= 0 && suggestions[selectedIndex]) {
+        e.preventDefault();
+        const ev = suggestions[selectedIndex];
+        setSearchFocused(false);
+        setMobileSearchFocused(false);
+        navigate(`/events/${ev.slug || ev.id}`);
+      } else {
+        handleSearchSubmit(e);
+      }
+    } else if (e.key === 'Escape') {
       setSearchFocused(false);
-      navigate(`/events?search=${encodeURIComponent(searchQuery.trim())}`);
+      setMobileSearchFocused(false);
+      setSelectedIndex(-1);
     }
   };
 
-  const handleQuickSearch = (term) => {
+  const handleSearchSubmit = (e) => {
+    if (e) e.preventDefault();
+    const q = searchQuery.trim();
+    if (q) {
+      setSearchFocused(false);
+      setMobileSearchFocused(false);
+      navigate(`/search?q=${encodeURIComponent(q)}&location=${encodeURIComponent(selectedLocation)}`);
+    }
+  };
+
+  const handleSelectSuggestion = (ev) => {
     setSearchFocused(false);
+    setMobileSearchFocused(false);
+    navigate(`/events/${ev.slug || ev.id}`);
+  };
+
+  const handleQuickSearch = (term) => {
     setSearchQuery(term);
-    navigate(`/events?search=${encodeURIComponent(term)}`);
+    setSearchFocused(false);
+    setMobileSearchFocused(false);
+    navigate(`/search?q=${encodeURIComponent(term)}&location=${encodeURIComponent(selectedLocation)}`);
+  };
+
+  const handleClearSearch = (isMobile = false) => {
+    setSearchQuery('');
+    setSuggestions([]);
+    setTotalSearchCount(0);
+    setSelectedIndex(-1);
+    if (isMobile && mobileInputRef.current) {
+      mobileInputRef.current.focus();
+    } else if (desktopInputRef.current) {
+      desktopInputRef.current.focus();
+    }
   };
 
   const handleCategoryClick = (categorySlug) => {
     setSearchFocused(false);
+    setMobileSearchFocused(false);
     navigate(`/category/${categorySlug}`);
   };
 
@@ -106,6 +213,204 @@ const Navbar = () => {
   const isRouteActive = (itemPath) => {
     if (itemPath === '/') return location.pathname === '/';
     return location.pathname === itemPath || location.pathname.startsWith(itemPath + '/');
+  };
+
+  // Reusable search suggestions content renderer
+  const renderSuggestionsContent = (isMobile = false) => {
+    const hasQuery = searchQuery.trim().length > 0;
+
+    return (
+      <div className="text-left rtl:text-right">
+        {hasQuery ? (
+          <div>
+            {searchLoading && suggestions.length === 0 ? (
+              <div className="py-8 flex flex-col items-center justify-center text-ticket-charcoal/50 text-xs gap-2">
+                <Loader2 className="w-5 h-5 animate-spin text-ticket-gold" />
+                <span>Searching events...</span>
+              </div>
+            ) : suggestions.length > 0 ? (
+              <div className="space-y-1.5">
+                <div className="text-[10px] uppercase font-bold tracking-wider text-ticket-charcoal/40 px-2 py-0.5 flex items-center justify-between">
+                  <span>Matching Events ({totalSearchCount})</span>
+                  <span className="text-[9px] font-normal lowercase text-ticket-charcoal/40 hidden sm:inline">
+                    Use ↑↓ to select, Enter to open
+                  </span>
+                </div>
+
+                <div className="space-y-1 max-h-[320px] overflow-y-auto pr-1">
+                  {suggestions.map((item, idx) => {
+                    const isSelected = selectedIndex === idx;
+                    const highlightedParts = highlightMatch(item.title, searchQuery);
+
+                    return (
+                      <div
+                        key={item.id || idx}
+                        onClick={() => handleSelectSuggestion(item)}
+                        onMouseEnter={() => setSelectedIndex(idx)}
+                        className={`group flex items-center justify-between gap-3 p-2 rounded-xl cursor-pointer transition-all ${
+                          isSelected
+                            ? 'bg-ticket-burgundy/10 border border-ticket-gold/50 shadow-sm'
+                            : 'hover:bg-ticket-ivory border border-transparent'
+                        }`}
+                      >
+                        {/* Poster Thumbnail */}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-12 h-16 rounded-lg overflow-hidden shrink-0 bg-ticket-charcoal/5 border border-ticket-beige/60 shadow-sm">
+                            <img
+                              src={item.image}
+                              alt={item.title}
+                              className="w-full h-full object-cover no-mirror"
+                              loading="lazy"
+                            />
+                          </div>
+
+                          {/* Details */}
+                          <div className="min-w-0">
+                            <h5 className="text-xs sm:text-sm font-semibold text-ticket-charcoal truncate">
+                              {highlightedParts.map((part, pIdx) =>
+                                part.match ? (
+                                  <span
+                                    key={pIdx}
+                                    className="text-ticket-burgundy font-bold bg-ticket-gold/25 px-0.5 rounded"
+                                  >
+                                    {part.text}
+                                  </span>
+                                ) : (
+                                  <span key={pIdx}>{part.text}</span>
+                                )
+                              )}
+                            </h5>
+                            <div className="flex items-center gap-2 mt-1 text-[11px] text-ticket-charcoal/60">
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider uppercase bg-ticket-ivory border border-ticket-beige text-ticket-burgundy shrink-0">
+                                {item.category}
+                              </span>
+                              <span className="truncate">{item.releaseDate}</span>
+                            </div>
+                            <div className="flex items-center gap-1 mt-0.5 text-[11px] text-ticket-charcoal/50 truncate">
+                              <MapPin size={11} className="text-ticket-burgundy shrink-0" />
+                              <span className="truncate">{item.venue} • {item.city}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Price & Arrow */}
+                        <div className="shrink-0 text-right rtl:text-left pl-2 rtl:pl-0 rtl:pr-2">
+                          <span className="text-[10px] uppercase font-semibold text-ticket-charcoal/40 block">
+                            {t('home.from') || 'From'}
+                          </span>
+                          <span className="text-xs sm:text-sm font-bold text-ticket-burgundy">
+                            {formatPrice(item.startingPrice)}
+                          </span>
+                          <ArrowRight size={13} className="text-ticket-charcoal/30 inline ml-1 rtl:rotate-180 group-hover:text-ticket-burgundy group-hover:translate-x-0.5 transition-all" />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Bottom View All Button */}
+                <div className="border-t border-ticket-beige/60 pt-2 mt-2">
+                  <button
+                    type="button"
+                    onClick={handleSearchSubmit}
+                    className="w-full py-2 px-3 text-xs font-semibold text-ticket-burgundy hover:text-white hover:bg-ticket-burgundy rounded-xl transition-all flex items-center justify-center gap-1.5 border border-ticket-burgundy/20"
+                  >
+                    <span>View All Results ({totalSearchCount})</span>
+                    <ArrowRight size={13} className="rtl:rotate-180" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="py-6 px-4 text-center">
+                <p className="text-xs sm:text-sm font-semibold text-ticket-charcoal">
+                  No events found for "{searchQuery}"
+                </p>
+                <p className="text-[11px] text-ticket-charcoal/50 mt-1 max-w-xs mx-auto">
+                  Try searching by title, actor, director, genre, or venue.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchFocused(false);
+                    setMobileSearchFocused(false);
+                    navigate('/events');
+                  }}
+                  className="mt-3 text-xs font-semibold text-ticket-burgundy hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Explore All Events</span>
+                  <ArrowRight size={12} className="rtl:rotate-180" />
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          /* Empty query: Quick Discovery Panel */
+          <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
+              <div>
+                <h4 className="text-[11px] uppercase tracking-wider text-ticket-charcoal/40 font-semibold mb-2.5">
+                  Popular Searches
+                </h4>
+                <ul className="space-y-1.5 text-xs text-ticket-charcoal/70">
+                  {['Spider-Man: Brand New Day', 'The Odyssey', 'Toy Story 5', 'Christopher Nolan'].map((term) => (
+                    <li
+                      key={term}
+                      onClick={() => handleQuickSearch(term)}
+                      className="hover:text-ticket-burgundy cursor-pointer transition-colors py-0.5 flex items-center gap-1.5"
+                    >
+                      <Search size={11} className="text-ticket-charcoal/30" />
+                      <span>{term}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                <h4 className="text-[11px] uppercase tracking-wider text-ticket-charcoal/40 font-semibold mb-2.5">
+                  Top Venues
+                </h4>
+                <ul className="space-y-1.5 text-xs text-ticket-charcoal/70">
+                  {['Vox Cinemas', 'Dubai Opera', 'Coca-Cola Arena'].map((venue) => (
+                    <li
+                      key={venue}
+                      onClick={() => handleQuickSearch(venue)}
+                      className="hover:text-ticket-burgundy cursor-pointer transition-colors py-0.5 flex items-center gap-1.5"
+                    >
+                      <MapPin size={11} className="text-ticket-charcoal/30" />
+                      <span>{venue}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <div className="border-t border-ticket-beige/40 mt-3 pt-3">
+              <h4 className="text-[11px] uppercase tracking-wider text-ticket-charcoal/40 font-semibold mb-2">
+                Explore Categories
+              </h4>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { name: 'Movies', slug: 'movies' },
+                  { name: 'Concerts', slug: 'concerts' },
+                  { name: 'Theatre & Plays', slug: 'theatre-shows' },
+                  { name: 'Comedy', slug: 'comedy' },
+                  { name: 'Attractions', slug: 'dining-experiences' }
+                ].map((c) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => handleCategoryClick(c.slug)}
+                    className="text-xs px-2.5 py-1 bg-ticket-ivory rounded-full text-ticket-charcoal/70 hover:text-ticket-charcoal hover:border-ticket-gold/50 cursor-pointer transition-colors border border-ticket-beige"
+                  >
+                    {c.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -136,15 +441,29 @@ const Navbar = () => {
             {/* 2. DESKTOP LARGE SEARCH BAR */}
             <div ref={searchRef} className="hidden md:block flex-1 max-w-2xl relative">
               <form onSubmit={handleSearchSubmit} className="relative flex items-center">
-                <Search className="absolute left-4 text-ticket-charcoal/40" size={18} />
+                <Search className="absolute left-4 rtl:left-auto rtl:right-4 text-ticket-charcoal/40" size={18} />
                 <input
+                  ref={desktopInputRef}
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search events, artists, venues or experiences"
+                  onKeyDown={handleKeyDown}
+                  placeholder={t('nav.searchEvents') || "Search events, artists, venues or experiences"}
                   onFocus={() => setSearchFocused(true)}
-                  className="w-full pl-11 pr-4 py-3 bg-ticket-white border border-ticket-charcoal/10 rounded-2xl text-sm font-medium text-ticket-charcoal placeholder-ticket-charcoal/40 outline-none focus:border-ticket-gold focus:ring-1 focus:ring-ticket-gold/30 transition-all duration-300 shadow-sm"
+                  className="w-full pl-11 pr-10 rtl:pl-10 rtl:pr-11 py-3 bg-ticket-white border border-ticket-charcoal/10 rounded-2xl text-sm font-medium text-ticket-charcoal placeholder-ticket-charcoal/40 outline-none focus:border-ticket-gold focus:ring-1 focus:ring-ticket-gold/30 transition-all duration-300 shadow-sm"
                 />
+                {searchLoading ? (
+                  <Loader2 className="absolute right-4 rtl:right-auto rtl:left-4 text-ticket-gold animate-spin" size={16} />
+                ) : searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => handleClearSearch(false)}
+                    aria-label="Clear search"
+                    className="absolute right-3.5 rtl:right-auto rtl:left-3.5 text-ticket-charcoal/40 hover:text-ticket-charcoal p-1 rounded-full hover:bg-ticket-ivory transition-colors"
+                  >
+                    <X size={15} />
+                  </button>
+                ) : null}
               </form>
 
               {/* Suggestions Panel */}
@@ -155,48 +474,9 @@ const Navbar = () => {
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 10 }}
                     transition={{ duration: 0.2 }}
-                    className="absolute top-[calc(100%+8px)] left-0 right-0 bg-ticket-white border border-ticket-beige/80 rounded-2xl shadow-xl p-5 z-50 text-left"
+                    className="absolute top-[calc(100%+8px)] left-0 right-0 bg-ticket-white border border-ticket-beige/80 rounded-2xl shadow-2xl p-5 z-50 text-left"
                   >
-                    <div className="grid grid-cols-2 gap-6">
-                      <div>
-                        <h4 className="text-[11px] uppercase tracking-wider text-ticket-charcoal/40 font-semibold mb-3">Recent Searches</h4>
-                        <ul className="space-y-2 text-sm text-ticket-charcoal/70">
-                          <li onClick={() => handleQuickSearch('La Perle Dubai')} className="hover:text-ticket-burgundy cursor-pointer transition-colors">La Perle Dubai</li>
-                          <li onClick={() => handleQuickSearch('Opera Ballet')} className="hover:text-ticket-burgundy cursor-pointer transition-colors">Opera Ballet</li>
-                          <li onClick={() => handleQuickSearch('Fine Dining DIFC')} className="hover:text-ticket-burgundy cursor-pointer transition-colors">Fine Dining DIFC</li>
-                        </ul>
-                      </div>
-                      <div>
-                        <h4 className="text-[11px] uppercase tracking-wider text-ticket-charcoal/40 font-semibold mb-3">Trending Events</h4>
-                        <ul className="space-y-2 text-sm text-ticket-charcoal/70">
-                          <li onClick={() => handleQuickSearch('Dubai Symphony Orchestra')} className="hover:text-ticket-burgundy cursor-pointer transition-colors">Dubai Symphony Orchestra</li>
-                          <li onClick={() => handleQuickSearch('Comedy Night Live')} className="hover:text-ticket-burgundy cursor-pointer transition-colors">Comedy Night Live</li>
-                          <li onClick={() => handleQuickSearch('Skyline Jazz Gala')} className="hover:text-ticket-burgundy cursor-pointer transition-colors">Skyline Jazz Gala</li>
-                        </ul>
-                      </div>
-                    </div>
-                    <div className="border-t border-ticket-beige/40 mt-4 pt-4 flex gap-8">
-                      <div className="flex-1">
-                        <h4 className="text-[11px] uppercase tracking-wider text-ticket-charcoal/40 font-semibold mb-2">Popular Categories</h4>
-                        <div className="flex flex-wrap gap-2">
-                          {[
-                            { name: 'Opera', slug: 'theatre-shows' },
-                            { name: 'Fine Dining', slug: 'dining-experiences' },
-                            { name: 'Concerts', slug: 'concerts' },
-                            { name: 'Theatre', slug: 'theatre-shows' }
-                          ].map((c) => (
-                            <button
-                              key={c.name}
-                              type="button"
-                              onClick={() => handleCategoryClick(c.slug)}
-                              className="text-xs px-3 py-1 bg-ticket-ivory rounded-full text-ticket-charcoal/60 hover:text-ticket-charcoal cursor-pointer transition-colors border border-ticket-beige hover:border-ticket-gold/50"
-                            >
-                              {c.name}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
+                    {renderSuggestionsContent(false)}
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -295,17 +575,48 @@ const Navbar = () => {
           </div>
 
           {/* MOBILE SEARCH ROW 2 */}
-          <div className="md:hidden flex flex-col gap-2">
+          <div ref={mobileSearchRef} className="md:hidden flex flex-col gap-2 relative">
             <form onSubmit={handleSearchSubmit} className="relative flex items-center">
               <Search className="absolute left-4 rtl:left-auto rtl:right-4 text-ticket-charcoal/40" size={16} />
               <input
+                ref={mobileInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('nav.searchEvents')}
-                className="w-full pl-10 rtl:pl-4 rtl:pr-10 pr-4 py-2.5 bg-ticket-white border border-ticket-charcoal/10 rounded-2xl text-xs font-medium text-ticket-charcoal outline-none focus:border-ticket-gold transition-colors"
+                onKeyDown={handleKeyDown}
+                placeholder={t('nav.searchEvents') || "Search events, movies, artists, venues"}
+                onFocus={() => setMobileSearchFocused(true)}
+                className="w-full pl-10 pr-9 rtl:pl-9 rtl:pr-10 py-2.5 bg-ticket-white border border-ticket-charcoal/10 rounded-2xl text-xs font-medium text-ticket-charcoal outline-none focus:border-ticket-gold transition-colors"
               />
+              {searchLoading ? (
+                <Loader2 className="absolute right-3 rtl:right-auto rtl:left-3 text-ticket-gold animate-spin" size={14} />
+              ) : searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => handleClearSearch(true)}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 rtl:right-auto rtl:left-2.5 text-ticket-charcoal/40 hover:text-ticket-charcoal p-1 rounded-full hover:bg-ticket-ivory"
+                >
+                  <X size={13} />
+                </button>
+              ) : null}
             </form>
+
+            {/* Mobile Autocomplete Suggestions Dropdown */}
+            <AnimatePresence>
+              {mobileSearchFocused && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 8 }}
+                  transition={{ duration: 0.2 }}
+                  className="absolute top-[calc(100%+6px)] left-0 right-0 bg-ticket-white border border-ticket-beige/80 rounded-2xl shadow-2xl p-3 z-50 text-left max-h-[380px] overflow-y-auto"
+                >
+                  {renderSuggestionsContent(true)}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             <div className="flex items-center justify-between gap-2">
               {/* Mobile Compact Location */}
               <button

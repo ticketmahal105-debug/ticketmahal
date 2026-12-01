@@ -26,6 +26,7 @@ import WishlistPage from './pages/WishlistPage';
 import EventDetailsPage from './pages/EventDetailsPage';
 import CategoryPage from './pages/CategoryPage';
 import EventsPage from './pages/EventsPage';
+import SearchResultsPage from './pages/SearchResultsPage';
 import VenuesPage from './pages/VenuesPage';
 import OrganizersPage from './pages/OrganizersPage';
 import AboutPage from './pages/AboutPage';
@@ -145,6 +146,7 @@ function App() {
           <AuthCallbackHandler />
           <Routes>
           <Route path="/" element={<Home />} />
+          <Route path="/search" element={<SearchResultsPage />} />
           <Route path="/events" element={<EventsPage />} />
           <Route path="/events/:slug" element={<EventDetailsPage />} />
           <Route path="/venues" element={<VenuesPage />} />

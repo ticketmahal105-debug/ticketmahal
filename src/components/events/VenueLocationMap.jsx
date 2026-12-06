@@ -1,8 +1,9 @@
-import { MapPin, Navigation, Clock, ShieldCheck, AlertCircle } from 'lucide-react';
+import { MapPin, Navigation, Clock, ShieldCheck, AlertCircle, ExternalLink } from 'lucide-react';
+import { buildVenueMapLinks } from '../../utils/mapUtils';
 
 /**
- * VenueLocationMap ("Getting There") component for EventDetailsPage (QA #20).
- * - Displays verified venue name, full verified address, city, doors opening time, and entry instructions.
+ * VenueLocationMap ("Getting There") component for EventDetailsPage (QA #20 & QA #27).
+ * - Displays verified venue name (clickable to open Google Maps), full verified address, city, doors opening time, and entry instructions.
  * - Lazy-loads Google Maps embed via verified coordinates or verified address without exposing restricted API credentials.
  * - Strictly refuses to render fake/unrelated maps when verified address & coordinates are missing.
  */
@@ -21,23 +22,19 @@ export default function VenueLocationMap({
 
   const lat = Number(venueDetails?.latitude);
   const lng = Number(venueDetails?.longitude);
-  const hasCoordinates = Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0);
-  const hasVerifiedAddress = Boolean(displayAddress && displayAddress.trim().length > 4);
-  const canRenderMap = hasCoordinates || hasVerifiedAddress;
+  const {
+    hasCoordinates,
+    hasVerifiedAddress,
+    searchUrl,
+    directionsUrl,
+    embedUrl,
+  } = buildVenueMapLinks({
+    venueName: displayName,
+    venueDetails,
+    city: displayCity,
+  });
 
-  const mapQuery = hasCoordinates
-    ? `${lat},${lng}`
-    : encodeURIComponent(`${displayName}, ${displayAddress}, ${displayCity}, UAE`);
-
-  const embedUrl = canRenderMap
-    ? `https://maps.google.com/maps?q=${mapQuery}&hl=en&z=15&output=embed`
-    : null;
-
-  const directionsUrl = venueDetails?.map_url && hasCoordinates
-    ? venueDetails.map_url
-    : canRenderMap
-      ? `https://www.google.com/maps/search/?api=1&query=${mapQuery}`
-      : null;
+  const canRenderMap = Boolean(embedUrl);
 
   return (
     <section
@@ -60,6 +57,7 @@ export default function VenueLocationMap({
             href={directionsUrl}
             target="_blank"
             rel="noopener noreferrer"
+            aria-label={`Get Google Maps directions to ${displayName}`}
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-ticket-burgundy text-white text-xs font-bold uppercase tracking-wider rounded-xl hover:bg-ticket-burgundy/90 transition-all shadow-sm shrink-0"
           >
             <Navigation size={14} />
@@ -74,7 +72,20 @@ export default function VenueLocationMap({
           <span className="text-[10px] uppercase tracking-wider font-bold text-ticket-charcoal/50 block">
             Venue Location
           </span>
-          <p className="font-playfair text-lg font-bold text-ticket-charcoal">{displayName}</p>
+          {searchUrl ? (
+            <a
+              href={searchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Open ${displayName} in Google Maps`}
+              className="group font-playfair text-lg font-bold text-ticket-charcoal hover:text-ticket-burgundy inline-flex items-center gap-1.5 transition-colors"
+            >
+              <span className="group-hover:underline">{displayName}</span>
+              <ExternalLink size={14} className="text-ticket-burgundy/75 group-hover:text-ticket-burgundy shrink-0" />
+            </a>
+          ) : (
+            <p className="font-playfair text-lg font-bold text-ticket-charcoal">{displayName}</p>
+          )}
           {hasVerifiedAddress ? (
             <p className="text-xs text-ticket-charcoal/70 leading-relaxed">
               {displayAddress}, {displayCity}, UAE

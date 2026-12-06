@@ -45,8 +45,17 @@
       "destination": "/api/$1"
     },
     {
+      "source": "/events/:slug",
+      "destination": "/api/event-meta?slug=:slug"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/event-meta.js": {
+      "includeFiles": "dist/index.html"
+    }
+  }
 }

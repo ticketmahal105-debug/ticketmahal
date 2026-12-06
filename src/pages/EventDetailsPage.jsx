@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Star, Clock, Calendar, Globe, Play, Film, User,
-  MapPin, Ticket, ChevronLeft, X, ShieldCheck, AlertTriangle, FileText
+  MapPin, Ticket, ChevronLeft, X, ShieldCheck, AlertTriangle, FileText, ExternalLink
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../context/CurrencyContext';
@@ -13,6 +13,7 @@ import NotFoundPage from './NotFoundPage';
 import { dummyMovies, getMovieBySlug } from '../data/dummyMovies';
 import { resolveVenueDetails } from '../data/verifiedVenues';
 import WishlistButton from '../components/wishlist/WishlistButton';
+import ShareEventModal from '../components/events/ShareEventModal';
 import VenueLocationMap from '../components/events/VenueLocationMap';
 import { useAuth } from '../hooks/useAuth';
 import UnifiedBookingModal from '../components/booking/UnifiedBookingModal';
@@ -20,6 +21,30 @@ import { getAdminEventById, getVenues } from '../services/eventsService';
 import { getSeatStatus } from '../services/seatHoldService';
 import { evaluateEventAvailability } from '../utils/availabilityUtils';
 import { formatGstDate, formatGstTime } from '../utils/dateUtils';
+import { buildPublicEventUrl, ensureAbsoluteHttpsImage, buildCleanEventDescription } from '../utils/shareUtils';
+import { buildVenueMapLinks } from '../utils/mapUtils';
+
+function upsertHeadMeta(selector, createAttrs, content) {
+  if (typeof document === 'undefined' || !content) return;
+  let el = document.head.querySelector(selector);
+  if (!el) {
+    el = document.createElement('meta');
+    Object.entries(createAttrs).forEach(([k, v]) => el.setAttribute(k, v));
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
+function upsertCanonicalLink(href) {
+  if (typeof document === 'undefined' || !href) return;
+  let link = document.head.querySelector('link[rel="canonical"]');
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', 'canonical');
+    document.head.appendChild(link);
+  }
+  link.setAttribute('href', href);
+}
 
 export default function EventDetailsPage() {
   const { slug } = useParams();
@@ -118,6 +143,38 @@ export default function EventDetailsPage() {
     () => resolveVenueDetails(movie, liveVenues),
     [movie, liveVenues]
   );
+
+  const venueMapLinks = useMemo(
+    () => buildVenueMapLinks({ venueName: movie?.venue, venueDetails: resolvedVenue, city: movie?.city }),
+    [movie?.venue, resolvedVenue, movie?.city]
+  );
+
+  // Synchronize client-side Open Graph, Twitter Card & canonical link metadata cleanly
+  useEffect(() => {
+    if (!movie || notFound) return;
+    const status = String(movie.status || 'published').toLowerCase();
+    if (status === 'draft' || status === 'archived' || status === 'unpublished') return;
+
+    const pageTitle = movie.seoTitle || `${movie.title} – Tickets & Details | Ticket Mahal`;
+    const desc = buildCleanEventDescription(movie);
+    const canonicalUrl = buildPublicEventUrl(movie);
+    const ogImage = ensureAbsoluteHttpsImage(movie.image || movie.event_image);
+
+    document.title = pageTitle;
+    upsertHeadMeta('meta[name="description"]', { name: 'description' }, desc);
+    upsertCanonicalLink(canonicalUrl);
+    upsertHeadMeta('meta[property="og:title"]', { property: 'og:title' }, pageTitle);
+    upsertHeadMeta('meta[property="og:description"]', { property: 'og:description' }, desc);
+    upsertHeadMeta('meta[property="og:image"]', { property: 'og:image' }, ogImage);
+    upsertHeadMeta('meta[property="og:image:alt"]', { property: 'og:image:alt' }, `${movie.title} Official Poster`);
+    upsertHeadMeta('meta[property="og:url"]', { property: 'og:url' }, canonicalUrl);
+    upsertHeadMeta('meta[property="og:type"]', { property: 'og:type' }, 'website');
+    upsertHeadMeta('meta[property="og:site_name"]', { property: 'og:site_name' }, 'Ticket Mahal');
+    upsertHeadMeta('meta[name="twitter:card"]', { name: 'twitter:card' }, 'summary_large_image');
+    upsertHeadMeta('meta[name="twitter:title"]', { name: 'twitter:title' }, pageTitle);
+    upsertHeadMeta('meta[name="twitter:description"]', { name: 'twitter:description' }, desc);
+    upsertHeadMeta('meta[name="twitter:image"]', { name: 'twitter:image' }, ogImage);
+  }, [movie, notFound]);
 
   const availability = useMemo(
     () =>
@@ -294,7 +351,20 @@ export default function EventDetailsPage() {
                 </div>
                 <div>
                   <span className="text-white/40 block font-semibold uppercase tracking-wider mb-1">Venue</span>
-                  <span className="text-ticket-gold font-medium">{movie.venue}</span>
+                  {venueMapLinks.searchUrl ? (
+                    <a
+                      href={venueMapLinks.searchUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`Open ${movie.venue} in Google Maps`}
+                      className="text-ticket-gold font-medium hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>{movie.venue}</span>
+                      <ExternalLink size={11} className="shrink-0 opacity-80" />
+                    </a>
+                  ) : (
+                    <span className="text-ticket-gold font-medium">{movie.venue}</span>
+                  )}
                 </div>
               </div>
 
@@ -321,6 +391,8 @@ export default function EventDetailsPage() {
                   }}
                   className="bg-white/10 text-white hover:bg-white/20 p-3 rounded-xl border border-white/10"
                 />
+
+                <ShareEventModal event={movie} />
               </div>
             </motion.div>
           </div>
@@ -570,8 +642,21 @@ export default function EventDetailsPage() {
               <div className="flex items-start gap-3 bg-ticket-ivory p-3.5 rounded-2xl border border-ticket-beige/60">
                 <MapPin size={20} className="text-ticket-burgundy mt-0.5 flex-shrink-0" />
                 <div>
-                  <span className="text-xs font-bold text-ticket-charcoal block">{movie.venue}</span>
-                  <span className="text-xs text-ticket-charcoal/60">{resolvedVenue?.address ? `${resolvedVenue.address}, ` : ''}{movie.city}, UAE</span>
+                  {venueMapLinks.searchUrl ? (
+                    <a
+                      href={venueMapLinks.searchUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`Open ${movie.venue} in Google Maps`}
+                      className="text-xs font-bold text-ticket-charcoal hover:text-ticket-burgundy hover:underline inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <span>{movie.venue}</span>
+                      <ExternalLink size={12} className="text-ticket-burgundy shrink-0" />
+                    </a>
+                  ) : (
+                    <span className="text-xs font-bold text-ticket-charcoal block">{movie.venue}</span>
+                  )}
+                  <span className="text-xs text-ticket-charcoal/60 block">{resolvedVenue?.address ? `${resolvedVenue.address}, ` : ''}{movie.city}, UAE</span>
                 </div>
               </div>
 

@@ -1,5 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
+import path from 'path';
 import createOrderHandler from './api/create-ngenius-order.js';
 import verifyPaymentHandler from './api/verify-ngenius-payment.js';
 import webhookHandler from './api/ngenius-webhook.js';
@@ -8,6 +10,7 @@ import ticketAccessHandler from './api/ticket-access.js';
 import adminBookingsHandler from './api/admin-bookings.js';
 import adminEventsHandler from './api/admin-events.js';
 import adminPromoCodesHandler from './api/admin-promo-codes.js';
+import eventMetaHandler, { renderEventMetaHtml } from './api/event-meta.js';
 
 function adaptServerlessHandler(handler) {
   return async (req, res) => {
@@ -104,6 +107,28 @@ export default defineConfig(({ mode }) => {
             return adminEventsHandler(req, res);
           }));
           server.middlewares.use('/api/admin-promo-codes', adaptServerlessHandler(adminPromoCodesHandler));
+          server.middlewares.use('/api/event-meta', adaptServerlessHandler(eventMetaHandler));
+
+          // Serve initial HTML with event-specific Open Graph tags for /events/:slug (QA #26)
+          server.middlewares.use(async (req, res, next) => {
+            try {
+              const pathname = (req.url || '').split('?')[0];
+              const match = req.method === 'GET' && pathname.match(/^\/events\/([^/]+)\/?$/i);
+              if (!match) return next();
+
+              const slug = decodeURIComponent(match[1]);
+              const templatePath = path.resolve(process.cwd(), 'index.html');
+              const rawHtml = fs.readFileSync(templatePath, 'utf8');
+              const { html: withOg } = await renderEventMetaHtml({ slug, templateHtml: rawHtml, req });
+              const transformed = await server.transformIndexHtml(req.url, withOg);
+
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'text/html; charset=utf-8');
+              res.end(transformed);
+            } catch (err) {
+              next(err);
+            }
+          });
         }
       }
     ],

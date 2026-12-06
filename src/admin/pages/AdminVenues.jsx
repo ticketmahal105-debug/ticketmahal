@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Plus, Search, MapPin, Edit, Trash2, Eye, ExternalLink, Calendar, Receipt, Users, AlertCircle, X, ShieldAlert } from 'lucide-react';
+import { buildVenueMapLinks } from '../../utils/mapUtils';
 
 const AdminVenues = () => {
   const [venues, setVenues] = useState([]);
@@ -23,6 +24,7 @@ const AdminVenues = () => {
     description: '',
     entry_instructions: '',
     map_url: '',
+    place_id: '',
     latitude: '',
     longitude: '',
     capacity: 500,
@@ -64,6 +66,7 @@ const AdminVenues = () => {
       description: '',
       entry_instructions: '',
       map_url: '',
+      place_id: '',
       latitude: '',
       longitude: '',
       capacity: 500,
@@ -86,6 +89,7 @@ const AdminVenues = () => {
       description: venue.description || '',
       entry_instructions: venue.entry_instructions || '',
       map_url: venue.map_url || '',
+      place_id: venue.place_id || '',
       latitude: venue.latitude ?? '',
       longitude: venue.longitude ?? '',
       capacity: venue.capacity || 500,
@@ -336,16 +340,34 @@ const AdminVenues = () => {
                 <p className="text-ticket-charcoal/80">{selectedVenueDetails.entry_instructions || 'Please present digital e-ticket QR at the main entrance gate.'}</p>
                 <div className="pt-2 flex items-center justify-between text-ticket-charcoal/60">
                   <span>Doors Open: <strong>{selectedVenueDetails.doors_open || '30 mins before showtime'}</strong></span>
-                  {selectedVenueDetails.map_url && (
-                    <a
-                      href={selectedVenueDetails.map_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-ticket-burgundy font-semibold inline-flex items-center gap-1 hover:underline"
-                    >
-                      Google Maps Link <ExternalLink size={12} />
-                    </a>
-                  )}
+                  {(() => {
+                    const previewLinks = buildVenueMapLinks({
+                      venueName: selectedVenueDetails.name,
+                      venueDetails: selectedVenueDetails,
+                    });
+                    return previewLinks.searchUrl ? (
+                      <div className="flex items-center gap-3">
+                        <a
+                          href={previewLinks.searchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-ticket-burgundy font-semibold inline-flex items-center gap-1 hover:underline"
+                        >
+                          Google Maps Pin <ExternalLink size={12} />
+                        </a>
+                        {previewLinks.directionsUrl && (
+                          <a
+                            href={previewLinks.directionsUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-ticket-burgundy font-semibold inline-flex items-center gap-1 hover:underline"
+                          >
+                            Directions <ExternalLink size={12} />
+                          </a>
+                        )}
+                      </div>
+                    ) : null;
+                  })()}
                 </div>
               </div>
 
@@ -519,15 +541,27 @@ const AdminVenues = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="text-xs font-bold text-ticket-charcoal block mb-1">Google Maps Directions URL</label>
-                <input
-                  type="url"
-                  placeholder="https://www.google.com/maps/search/?api=1&query=..."
-                  value={formData.map_url}
-                  onChange={(e) => setFormData({ ...formData, map_url: e.target.value })}
-                  className="w-full px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/80 rounded-xl text-sm focus:border-ticket-gold outline-none"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-bold text-ticket-charcoal block mb-1">Google Maps URL (Optional)</label>
+                  <input
+                    type="url"
+                    placeholder="https://www.google.com/maps/search/?api=1&query=..."
+                    value={formData.map_url}
+                    onChange={(e) => setFormData({ ...formData, map_url: e.target.value })}
+                    className="w-full px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/80 rounded-xl text-sm focus:border-ticket-gold outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-ticket-charcoal block mb-1">Google Maps Place ID (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. ChIJ..."
+                    value={formData.place_id}
+                    onChange={(e) => setFormData({ ...formData, place_id: e.target.value })}
+                    className="w-full px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/80 rounded-xl text-sm font-mono focus:border-ticket-gold outline-none"
+                  />
+                </div>
               </div>
 
               <div>

@@ -17,6 +17,86 @@ export default async function handler(req, res) {
   try {
     const supabase = getSupabaseAdmin();
 
+    // Category & Venue dispatch when consolidated (must run before generic Event GET/POST/DELETE handlers)
+    const entity = req.query?.entity || req.body?.entity;
+
+    if (entity === 'categories' || req.query?.category_id || req.body?.category) {
+      const { getAllCategoriesFromStore, saveCategoryToStore, deleteCategoryFromStore } = await import('../server/services/persistenceService.js');
+      if (req.method === 'GET') {
+        const categories = getAllCategoriesFromStore();
+        const events = getAllEventsFromStore();
+        const enriched = categories.map(cat => ({
+          ...cat,
+          events_count: events.filter(e => e.category && (e.category.toLowerCase() === cat.name.toLowerCase() || e.category.toLowerCase() === cat.slug.toLowerCase())).length
+        }));
+        return res.status(200).json({ success: true, categories: enriched });
+      }
+      if (req.method === 'POST') {
+        const { action, categories, category } = req.body || {};
+        if (action === 'reorder' && Array.isArray(categories)) {
+          categories.forEach((item, index) => saveCategoryToStore({ ...item, display_order: index + 1 }));
+          return res.status(200).json({ success: true, categories: getAllCategoriesFromStore() });
+        }
+        const saved = saveCategoryToStore(category || req.body);
+        return res.status(200).json({ success: true, category: saved });
+      }
+      if (req.method === 'DELETE') {
+        const { id } = req.body || req.query || {};
+        const events = getAllEventsFromStore();
+        const target = getAllCategoriesFromStore().find(c => c.id === id || c.slug === id);
+        if (target && events.some(e => e.category && (e.category.toLowerCase() === target.name.toLowerCase() || e.category.toLowerCase() === target.slug.toLowerCase()))) {
+          return res.status(400).json({ success: false, error: 'Cannot delete category: existing events belong to it.' });
+        }
+        const deleted = deleteCategoryFromStore(id);
+        return res.status(200).json({ success: true, category: deleted });
+      }
+    }
+
+    if (entity === 'venues' || req.query?.venue_id || req.body?.venue) {
+      const { getAllVenuesFromStore, saveVenueToStore, deleteVenueFromStore } = await import('../server/services/persistenceService.js');
+      if (req.method === 'GET') {
+        const venues = getAllVenuesFromStore();
+        const events = getAllEventsFromStore();
+        const enriched = venues.map(v => ({
+          ...v,
+          events_count: events.filter(e => (e.venue_name && e.venue_name.toLowerCase() === v.name.toLowerCase()) || e.venue_id === v.id).length
+        }));
+        return res.status(200).json({ success: true, venues: enriched });
+      }
+      if (req.method === 'POST') {
+        const venuePayload = req.body?.venue || req.body;
+        const saved = saveVenueToStore(venuePayload);
+        if (supabase && saved?.id) {
+          try {
+            await supabase.from('venues').upsert({
+              id: saved.id,
+              name: saved.name,
+              address: saved.address,
+              area: saved.area,
+              city: saved.city,
+              emirate: saved.emirate,
+              country: saved.country,
+              description: saved.description,
+              entry_instructions: saved.entry_instructions,
+              map_url: saved.map_url,
+              place_id: saved.place_id || null,
+              latitude: saved.latitude ?? null,
+              longitude: saved.longitude ?? null,
+              capacity: saved.capacity ?? 500,
+              doors_open: saved.doors_open,
+              status: saved.status || 'active',
+            });
+          } catch (_) {}
+        }
+        return res.status(200).json({ success: true, venue: saved });
+      }
+      if (req.method === 'DELETE') {
+        const { id } = req.body || req.query || {};
+        const deleted = deleteVenueFromStore(id);
+        return res.status(200).json({ success: true, venue: deleted });
+      }
+    }
+
     // GET: Fetch all events
     if (req.method === 'GET') {
       const id = req.query?.id || (req.url ? new URL(req.url, 'http://localhost').searchParams.get('id') : null);
@@ -217,63 +297,6 @@ export default async function handler(req, res) {
 
       const deleted = deleteEventFromStore(id);
       return res.status(200).json({ success: true, deleted: true, event: deleted });
-    }
-
-    // Category & Venue dispatch when consolidated
-    const entity = req.query?.entity || req.body?.entity;
-
-    if (entity === 'categories' || req.query?.category_id || req.body?.category) {
-      const { getAllCategoriesFromStore, saveCategoryToStore, deleteCategoryFromStore } = await import('../server/services/persistenceService.js');
-      if (req.method === 'GET') {
-        const categories = getAllCategoriesFromStore();
-        const events = getAllEventsFromStore();
-        const enriched = categories.map(cat => ({
-          ...cat,
-          events_count: events.filter(e => e.category && (e.category.toLowerCase() === cat.name.toLowerCase() || e.category.toLowerCase() === cat.slug.toLowerCase())).length
-        }));
-        return res.status(200).json({ success: true, categories: enriched });
-      }
-      if (req.method === 'POST') {
-        const { action, categories, category } = req.body || {};
-        if (action === 'reorder' && Array.isArray(categories)) {
-          categories.forEach((item, index) => saveCategoryToStore({ ...item, display_order: index + 1 }));
-          return res.status(200).json({ success: true, categories: getAllCategoriesFromStore() });
-        }
-        const saved = saveCategoryToStore(category || req.body);
-        return res.status(200).json({ success: true, category: saved });
-      }
-      if (req.method === 'DELETE') {
-        const { id } = req.body || req.query || {};
-        const events = getAllEventsFromStore();
-        const target = getAllCategoriesFromStore().find(c => c.id === id || c.slug === id);
-        if (target && events.some(e => e.category && (e.category.toLowerCase() === target.name.toLowerCase() || e.category.toLowerCase() === target.slug.toLowerCase()))) {
-          return res.status(400).json({ success: false, error: 'Cannot delete category: existing events belong to it.' });
-        }
-        const deleted = deleteCategoryFromStore(id);
-        return res.status(200).json({ success: true, category: deleted });
-      }
-    }
-
-    if (entity === 'venues' || req.query?.venue_id || req.body?.venue) {
-      const { getAllVenuesFromStore, saveVenueToStore, deleteVenueFromStore } = await import('../server/services/persistenceService.js');
-      if (req.method === 'GET') {
-        const venues = getAllVenuesFromStore();
-        const events = getAllEventsFromStore();
-        const enriched = venues.map(v => ({
-          ...v,
-          events_count: events.filter(e => (e.venue_name && e.venue_name.toLowerCase() === v.name.toLowerCase()) || e.venue_id === v.id).length
-        }));
-        return res.status(200).json({ success: true, venues: enriched });
-      }
-      if (req.method === 'POST') {
-        const saved = saveVenueToStore(req.body?.venue || req.body);
-        return res.status(200).json({ success: true, venue: saved });
-      }
-      if (req.method === 'DELETE') {
-        const { id } = req.body || req.query || {};
-        const deleted = deleteVenueFromStore(id);
-        return res.status(200).json({ success: true, venue: deleted });
-      }
     }
 
     return res.status(405).json({ success: false, error: 'Method not allowed' });

@@ -177,6 +177,8 @@ const store = {
   bookings: [],
   tickets: [],
   activities: [],
+  carts: [],
+  seatHolds: [],
   events: buildInitialEvents(),
   venues: [...defaultVenues],
   categories: [...defaultCategories],
@@ -191,6 +193,8 @@ try {
     if (Array.isArray(parsed.bookings)) store.bookings = parsed.bookings;
     if (Array.isArray(parsed.tickets)) store.tickets = parsed.tickets;
     if (Array.isArray(parsed.activities)) store.activities = parsed.activities;
+    if (Array.isArray(parsed.carts)) store.carts = parsed.carts;
+    if (Array.isArray(parsed.seatHolds)) store.seatHolds = parsed.seatHolds;
     if (Array.isArray(parsed.events) && parsed.events.length > 0) {
       store.events = parsed.events.map((ev) => ({
         vat_inclusive: false,
@@ -492,4 +496,143 @@ export function recordPromoUsage(code, orderAmount = 0) {
     promo.uses_count = (Number(promo.uses_count) || 0) + 1;
     persistToDisk();
   }
+}
+
+export function getBookingByIdempotencyKey(idempotencyKey) {
+  if (!idempotencyKey) return null;
+  const booking = store.bookings.find((b) => b.idempotency_key === idempotencyKey) || null;
+  if (!booking) return null;
+  const tickets = store.tickets.filter((t) => t.booking_reference === booking.booking_number);
+  return { booking, tickets };
+}
+
+// --- PERSISTENT CARTS & SEAT HOLDS (QA #33 & #34) ---
+export function getAllCartsFromStore() {
+  return [...store.carts];
+}
+
+export function getCartFromStore(cartId) {
+  if (!cartId) return null;
+  return store.carts.find((c) => c.id === cartId) || null;
+}
+
+export function getActiveCartsByUserFromStore(userId, nowMs = Date.now()) {
+  if (!userId) return [];
+  return store.carts
+    .filter((c) => c.user_id === userId && c.status === 'active' && new Date(c.expires_at).getTime() > nowMs)
+    .sort((a, b) => new Date(b.updated_at || b.created_at).getTime() - new Date(a.updated_at || a.created_at).getTime());
+}
+
+export function saveCartToStore(cartRecord) {
+  if (!cartRecord || !cartRecord.id) return null;
+  const nowIso = new Date().toISOString();
+  const next = {
+    ...cartRecord,
+    updated_at: nowIso,
+    created_at: cartRecord.created_at || nowIso
+  };
+  const idx = store.carts.findIndex((c) => c.id === cartRecord.id);
+  if (idx !== -1) {
+    store.carts[idx] = { ...store.carts[idx], ...next };
+  } else {
+    store.carts.unshift(next);
+    if (store.carts.length > 500) store.carts.pop();
+  }
+  persistToDisk();
+  return store.carts.find((c) => c.id === cartRecord.id);
+}
+
+export function getAllSeatHoldsFromStore() {
+  return [...store.seatHolds];
+}
+
+export function getActiveSeatHoldsFromStore(nowMs = Date.now()) {
+  let mutated = false;
+  for (const h of store.seatHolds) {
+    if (h.status === 'active' && new Date(h.expires_at).getTime() <= nowMs) {
+      h.status = 'expired';
+      h.updated_at = new Date(nowMs).toISOString();
+      mutated = true;
+    }
+  }
+  if (mutated) persistToDisk();
+  return store.seatHolds.filter((h) => h.status === 'active');
+}
+
+export function upsertSeatHoldToStore({
+  cartId = null,
+  holdReference,
+  eventId,
+  eventKey,
+  sessionId,
+  seats = [],
+  items = [],
+  heldBy = 'guest',
+  expiresAt
+}) {
+  if (!holdReference) return null;
+  const nowIso = new Date().toISOString();
+  const cleanSeats = Array.from(new Set((seats || []).map((s) => String(s).trim().toUpperCase()).filter(Boolean)));
+  const record = {
+    holdReference,
+    cartId,
+    eventId,
+    eventKey,
+    sessionId,
+    seats: cleanSeats,
+    items: Array.isArray(items) ? items : [],
+    heldBy,
+    status: 'active',
+    expires_at: expiresAt,
+    created_at: nowIso,
+    updated_at: nowIso
+  };
+
+  const idx = store.seatHolds.findIndex((h) => h.holdReference === holdReference || (cartId && h.cartId === cartId && h.status === 'active'));
+  if (idx !== -1) {
+    store.seatHolds[idx] = { ...store.seatHolds[idx], ...record, created_at: store.seatHolds[idx].created_at };
+  } else {
+    store.seatHolds.unshift(record);
+    if (store.seatHolds.length > 1000) store.seatHolds.pop();
+  }
+  persistToDisk();
+  return record;
+}
+
+export function releaseSeatHoldInStore({ holdReference, cartId, nextStatus = 'released' }) {
+  let updated = false;
+  const nowIso = new Date().toISOString();
+  for (const h of store.seatHolds) {
+    if (h.status === 'active' && ((holdReference && h.holdReference === holdReference) || (cartId && h.cartId === cartId))) {
+      h.status = nextStatus;
+      h.updated_at = nowIso;
+      updated = true;
+    }
+  }
+  if (updated) persistToDisk();
+  return updated;
+}
+
+export function expireStaleCartsAndHoldsInStore(nowMs = Date.now()) {
+  const nowIso = new Date(nowMs).toISOString();
+  const expiredCarts = [];
+  let mutated = false;
+
+  for (const c of store.carts) {
+    if (c.status === 'active' && new Date(c.expires_at).getTime() <= nowMs) {
+      c.status = 'expired';
+      c.updated_at = nowIso;
+      expiredCarts.push({ ...c });
+      mutated = true;
+    }
+  }
+  for (const h of store.seatHolds) {
+    if (h.status === 'active' && new Date(h.expires_at).getTime() <= nowMs) {
+      h.status = 'expired';
+      h.updated_at = nowIso;
+      mutated = true;
+    }
+  }
+  if (mutated) persistToDisk();
+  return expiredCarts;
 }

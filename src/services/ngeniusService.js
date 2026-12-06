@@ -30,17 +30,22 @@ export const createDemoBooking = async ({
   ticketTier,
   seats,
   holdReference,
+  cartId,
+  guestSessionToken,
   customerInfo,
   userId,
   idempotencyKey,
-  promoCode
+  promoCode,
+  accessToken = null
 }) => {
   try {
     const response = await fetch('/api/create-demo-booking', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(idempotencyKey ? { 'X-Idempotency-Key': idempotencyKey } : {})
+        ...(idempotencyKey ? { 'X-Idempotency-Key': idempotencyKey } : {}),
+        ...(guestSessionToken ? { 'X-Guest-Session-Token': guestSessionToken } : {}),
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
       },
       body: JSON.stringify({
         eventId,
@@ -50,6 +55,8 @@ export const createDemoBooking = async ({
         ticketTier: ticketTier || ticketType,
         seats,
         holdReference,
+        cartId,
+        guestSessionToken,
         customerInfo,
         userId,
         idempotencyKey,

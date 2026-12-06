@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, MapPin, ChevronDown, X, Globe, ArrowRight, Loader2, AlertTriangle } from 'lucide-react';
+import { Search, MapPin, ChevronDown, X, Globe, ArrowRight, Loader2, AlertTriangle, ShoppingBag } from 'lucide-react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
 import { useCurrency } from '../context/CurrencyContext';
 import { useLocationContext } from '../context/LocationContext';
+import { useCart } from '../context/CartContext';
 import { searchEvents, highlightMatch, sanitizeSearchQuery, MAX_SEARCH_QUERY_LENGTH } from '../services/searchService';
 import AuthModal from './auth/AuthModal';
 import UserMenu from './UserMenu';
@@ -34,6 +35,7 @@ const Navbar = () => {
   const { user, loading } = useAuth();
   const { formatPrice } = useCurrency();
   const { selectedLocation, setSelectedLocation, locations } = useLocationContext();
+  const { cart, remainingSeconds, openDrawer } = useCart();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -610,6 +612,26 @@ const Navbar = () => {
                 )
               )}
               {loading && <div className="w-16 h-8 animate-pulse bg-ticket-beige/30 rounded-full" />}
+
+              {/* CART DRAWER TRIGGER */}
+              <button
+                type="button"
+                onClick={openDrawer}
+                aria-label="Open Ticket Cart"
+                className="relative flex items-center gap-1.5 px-3 py-2 rounded-full border border-ticket-beige bg-white/70 hover:bg-white hover:border-ticket-gold/60 text-ticket-charcoal transition-all duration-200 cursor-pointer"
+              >
+                <ShoppingBag size={16} className="text-ticket-burgundy" />
+                {cart?.totalQuantity > 0 && (
+                  <>
+                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-ticket-burgundy text-white text-[11px] font-bold flex items-center justify-center">
+                      {cart.totalQuantity}
+                    </span>
+                    <span className="hidden xl:inline text-[11px] font-mono font-bold text-amber-800 ltr-lock" dir="ltr">
+                      {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')}
+                    </span>
+                  </>
+                )}
+              </button>
 
               {/* 5. THREE-LINE BURGER MENU */}
               <button

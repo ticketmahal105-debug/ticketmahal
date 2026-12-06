@@ -11,6 +11,7 @@ import adminBookingsHandler from './api/admin-bookings.js';
 import adminEventsHandler from './api/admin-events.js';
 import adminPromoCodesHandler from './api/admin-promo-codes.js';
 import eventMetaHandler, { renderEventMetaHtml } from './api/event-meta.js';
+import cartHandler from './api/cart.js';
 
 function adaptServerlessHandler(handler) {
   return async (req, res) => {
@@ -108,6 +109,7 @@ export default defineConfig(({ mode }) => {
           }));
           server.middlewares.use('/api/admin-promo-codes', adaptServerlessHandler(adminPromoCodesHandler));
           server.middlewares.use('/api/event-meta', adaptServerlessHandler(eventMetaHandler));
+          server.middlewares.use('/api/cart', adaptServerlessHandler(cartHandler));
 
           // Serve initial HTML with event-specific Open Graph tags for /events/:slug (QA #26)
           server.middlewares.use(async (req, res, next) => {

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Star, Clock, Calendar, Globe, Play, Film, User,
@@ -48,6 +48,7 @@ function upsertCanonicalLink(href) {
 
 export default function EventDetailsPage() {
   const { slug } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { t, i18n } = useTranslation();
   const isRtl = i18n.language?.startsWith('ar');
@@ -62,6 +63,21 @@ export default function EventDetailsPage() {
   const [ticketQuantity, setTicketQuantity] = useState(2);
   const [showTrailerModal, setShowTrailerModal] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [bookingInitialMode, setBookingInitialMode] = useState(null);
+
+  // Auto-open booking modal cleanly when redirected back from /cart or Google Auth checkout flow
+  useEffect(() => {
+    const modeCheckout = searchParams.get('checkout') === '1';
+    const modeSelect = searchParams.get('select') === '1';
+    if ((modeCheckout || modeSelect) && !loading && movie) {
+      setBookingInitialMode(modeCheckout ? 'checkout' : 'select');
+      setIsCheckoutOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('checkout');
+      next.delete('select');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, loading, movie]);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -798,10 +814,15 @@ export default function EventDetailsPage() {
       {/* UNIFIED DYNAMIC BOOKING & SEAT SELECTION MODAL */}
       <UnifiedBookingModal
         isOpen={isCheckoutOpen}
-        onClose={() => setIsCheckoutOpen(false)}
+        onClose={() => {
+          setIsCheckoutOpen(false);
+          setBookingInitialMode(null);
+        }}
         movie={movie}
         selectedShowtime={selectedShowtime}
         user={user}
+        initialMode={bookingInitialMode}
+        initialQuantity={ticketQuantity}
       />
 
       <Footer />

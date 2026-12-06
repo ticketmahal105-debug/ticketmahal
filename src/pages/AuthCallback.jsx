@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import { AlertCircle, Mail, ArrowRight, Clock } from 'lucide-react';
 import { supabase, initialAuthCallbackState, clearInitialAuthCallbackState } from '../lib/supabase';
+import { consumeAuthReturnPath } from '../services/cartService';
 import Navbar from '../components/Navbar';
 
 const AuthCallback = () => {
@@ -96,6 +97,11 @@ const AuthCallback = () => {
         // Ignore sessionStorage exceptions
       }
       window.history.replaceState({}, document.title, window.location.pathname);
+      const pendingReturnPath = consumeAuthReturnPath();
+      if (pendingReturnPath && pendingReturnPath.startsWith('/')) {
+        navigate(pendingReturnPath, { replace: true });
+        return;
+      }
       setStatus('success');
     };
 

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Eye, Filter, FileSpreadsheet } from 'lucide-react';
+import { Search, Eye, FileSpreadsheet, Clock, ShoppingBag } from 'lucide-react';
 import { getAllBookingsAdmin } from '../../services/bookingsService';
 import { getAdminEvents } from '../../services/eventsService';
 import { exportTicketMahalFullReport } from '../../utils/excelReportGenerator';
@@ -9,6 +9,8 @@ import { formatGstDateTime } from '../../utils/dateUtils';
 const AdminBookings = () => {
   const navigate = useNavigate();
   const [bookings, setBookings] = useState([]);
+  const [reservations, setReservations] = useState({ activeCartsCount: 0, expiredCartsCount: 0, reservedSeatsCount: 0, carts: [] });
+  const [viewMode, setViewMode] = useState('bookings'); // 'bookings' | 'reservations'
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -23,6 +25,20 @@ const AdminBookings = () => {
     if (!error) {
       setBookings(data || []);
     }
+    try {
+      const res = await fetch('/api/cart?admin=1');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success) {
+          setReservations({
+            activeCartsCount: json.activeCartsCount || 0,
+            expiredCartsCount: json.expiredCartsCount || 0,
+            reservedSeatsCount: json.reservedSeatsCount || 0,
+            carts: json.carts || []
+          });
+        }
+      }
+    } catch (_) {}
     setLoading(false);
   };
 
@@ -99,14 +115,124 @@ const AdminBookings = () => {
           <h1 className="font-playfair text-3xl font-semibold text-ticket-charcoal tracking-wide mb-1">Bookings Management</h1>
           <p className="text-ticket-charcoal/60 text-sm">View, track, and manage all customer bookings and transaction states.</p>
         </div>
-        <button
-          onClick={handleExportExcel}
-          className="px-5 py-2.5 bg-ticket-burgundy text-white hover:bg-[#601822] font-bold rounded-2xl shadow-sm text-xs uppercase tracking-wider flex items-center gap-2 self-start sm:self-auto transition-all"
-        >
-          <FileSpreadsheet size={16} />
-          Export to Excel (.xlsx)
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setViewMode(viewMode === 'bookings' ? 'reservations' : 'bookings')}
+            className={`px-4 py-2.5 border font-bold rounded-2xl text-xs uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
+              viewMode === 'reservations'
+                ? 'bg-ticket-burgundy text-white border-ticket-burgundy'
+                : 'bg-white text-ticket-charcoal border-ticket-beige hover:border-ticket-burgundy'
+            }`}
+          >
+            <Clock size={15} />
+            <span>
+              {viewMode === 'reservations'
+                ? 'Back to Confirmed Bookings'
+                : `Active Cart Holds (${reservations.activeCartsCount})`}
+            </span>
+          </button>
+
+          <button
+            onClick={handleExportExcel}
+            className="px-5 py-2.5 bg-ticket-burgundy text-white hover:bg-[#601822] font-bold rounded-2xl shadow-sm text-xs uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer"
+          >
+            <FileSpreadsheet size={16} />
+            Export to Excel (.xlsx)
+          </button>
+        </div>
       </div>
+
+      {/* Live Cart & Reservation Summary Strip (Separate from confirmed sales/revenue) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-ticket-white border border-ticket-beige/70 rounded-2xl p-4 flex items-center justify-between">
+          <div>
+            <span className="text-[11px] uppercase tracking-wider font-bold text-ticket-charcoal/50 block">Active Carts (Unpaid Holds)</span>
+            <span className="font-playfair text-2xl font-bold text-ticket-charcoal">{reservations.activeCartsCount}</span>
+          </div>
+          <ShoppingBag size={22} className="text-ticket-burgundy/60" />
+        </div>
+        <div className="bg-ticket-white border border-ticket-beige/70 rounded-2xl p-4 flex items-center justify-between">
+          <div>
+            <span className="text-[11px] uppercase tracking-wider font-bold text-ticket-charcoal/50 block">Temporarily Reserved Seats</span>
+            <span className="font-playfair text-2xl font-bold text-amber-700">{reservations.reservedSeatsCount}</span>
+          </div>
+          <Clock size={22} className="text-amber-600/70" />
+        </div>
+        <div className="bg-ticket-white border border-ticket-beige/70 rounded-2xl p-4 flex items-center justify-between">
+          <div>
+            <span className="text-[11px] uppercase tracking-wider font-bold text-ticket-charcoal/50 block">Expired / Released Carts</span>
+            <span className="font-playfair text-2xl font-bold text-neutral-500">{reservations.expiredCartsCount}</span>
+          </div>
+          <Clock size={22} className="text-neutral-400" />
+        </div>
+      </div>
+
+      {viewMode === 'reservations' ? (
+        <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-ticket-beige/40 flex items-center justify-between">
+            <h3 className="font-playfair text-lg font-bold text-ticket-charcoal">
+              Cart & Seat Hold Monitor (Excluded From Revenue/Sales Reports)
+            </h3>
+            <span className="text-xs font-mono text-ticket-charcoal/50">Timezone: Asia/Dubai (GST)</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-[900px] w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-ticket-beige/40 bg-ticket-ivory/30 text-ticket-charcoal/50 text-xs font-semibold uppercase tracking-wider">
+                  <th className="px-6 py-3">Cart ID</th>
+                  <th className="px-6 py-3">Customer</th>
+                  <th className="px-6 py-3">Event / Showtime</th>
+                  <th className="px-6 py-3">Seats / Qty</th>
+                  <th className="px-6 py-3">Status</th>
+                  <th className="px-6 py-3">Created (GST)</th>
+                  <th className="px-6 py-3">Expires (GST)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-beige/25 text-xs">
+                {reservations.carts.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-6 py-12 text-center text-ticket-charcoal/50">
+                      No active or recent cart reservations recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  reservations.carts.map((c) => (
+                    <tr key={c.id} className="hover:bg-ivory/20">
+                      <td className="px-6 py-3.5 font-mono font-semibold text-ticket-burgundy">{c.id}</td>
+                      <td className="px-6 py-3.5">
+                        <div className="font-semibold text-ticket-charcoal">{c.customer_name}</div>
+                        <div className="text-ticket-charcoal/50">{c.customer_email}</div>
+                      </td>
+                      <td className="px-6 py-3.5">
+                        <div className="font-semibold">{c.event_id}</div>
+                        <div className="text-ticket-charcoal/50">{c.showtime}</div>
+                      </td>
+                      <td className="px-6 py-3.5 font-mono">
+                        {c.seats?.length > 0 ? c.seats.join(', ') : `${c.quantity} ticket(s)`}
+                      </td>
+                      <td className="px-6 py-3.5 uppercase font-bold">
+                        <span className={`px-2.5 py-1 rounded-full border ${
+                          c.status === 'active'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : c.status === 'completed'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                        }`}>
+                          {c.status}{c.status === 'active' ? ` (${Math.ceil(c.remaining_seconds / 60)}m)` : ''}
+                        </span>
+                      </td>
+                      <td className="px-6 py-3.5 font-mono">{formatGstDateTime(c.created_at)}</td>
+                      <td className="px-6 py-3.5 font-mono">{formatGstDateTime(c.expires_at)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+      <>
 
       {/* Filter panel */}
       <div className="flex flex-col md:flex-row gap-4 justify-between items-center bg-ticket-white p-4 border border-ticket-beige/60 rounded-3xl shadow-sm">
@@ -229,6 +355,8 @@ const AdminBookings = () => {
             </table>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

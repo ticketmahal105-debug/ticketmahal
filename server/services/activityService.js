@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { recordActivityToStore } from './persistenceService.js';
 
 function getSupabaseClient() {
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -41,6 +42,9 @@ export async function logActivity({ action, customer, email, event, bookingRefer
 
   activityStore.unshift(item);
   if (activityStore.length > 200) activityStore.pop();
+  try {
+    recordActivityToStore(item);
+  } catch (_) {}
 
   const supabase = getSupabaseClient();
   if (supabase) {

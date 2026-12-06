@@ -10,6 +10,7 @@ import {
   getSupabaseAdmin 
 } from '../server/services/fulfillmentService.js';
 import { getActivities } from '../server/services/activityService.js';
+import { getAdminReservationsSnapshot } from '../server/services/cartService.js';
 import { dummyMovies } from '../src/data/dummyMovies.js';
 
 export default async function handler(req, res) {
@@ -216,17 +217,23 @@ export default async function handler(req, res) {
       .filter(a => a.action !== 'system_initialized') // Exclude mock system initializer
       .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
 
+    const reservations = getAdminReservationsSnapshot();
+
     return res.status(200).json({
       success: true,
       bookings: allBookings,
       tickets: allTickets,
       activities: activities,
+      reservations,
       stats: {
         revenue: totalRealRevenue,
         bookings: allBookings.length,
         demoBookings: demoBookings.length,
         tickets: totalTicketsSold,
-        users: userCount
+        users: userCount,
+        activeReservations: reservations.activeCartsCount,
+        expiredReservations: reservations.expiredCartsCount,
+        reservedSeatsCount: reservations.reservedSeatsCount
       }
     });
 

@@ -1,15 +1,22 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  X, Check, Clock, AlertTriangle, ShieldCheck, ChevronRight, 
-  User, Mail, Phone, Lock, ArrowLeft, Ticket, Calendar, MapPin, 
-  Sparkles, Download, CheckCircle2 
+import {
+  X, Check, Clock, AlertTriangle, ShieldCheck,
+  User, Mail, Phone, ArrowLeft, Calendar, MapPin,
+  Download, CheckCircle2, Edit3, Trash2, Plus, Minus
 } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../../context/CurrencyContext';
+import { useCart } from '../../context/CartContext';
 import { supabase } from '../../lib/supabase';
-import { createSeatHold, getSeatStatus, releaseSeatHold } from '../../services/seatHoldService';
+import { getSeatStatus } from '../../services/seatHoldService';
+import {
+  readStoredCartRef,
+  saveAuthReturnPath,
+  notifyCheckoutStartedApi,
+  getAccessToken
+} from '../../services/cartService';
 import { createDemoBooking } from '../../services/ngeniusService';
 import { saveLocalTickets } from '../../services/ticketsService';
 import { saveLocalBookings } from '../../services/bookingsService';
@@ -24,25 +31,43 @@ export default function UnifiedBookingModal({
   onClose,
   movie,
   selectedShowtime = '07:30 PM',
-  user = null
+  user = null,
+  initialMode = null, // 'select' | 'checkout' | null
+  initialQuantity = 1
 }) {
   const navigate = useNavigate();
   const { t, i18n } = useTranslation();
   const isRtl = i18n.language?.startsWith('ar');
-  const { currency, formatPrice, isConverted } = useCurrency();
+  const { formatPrice, isConverted } = useCurrency();
+  const {
+    cart,
+    remainingSeconds: cartRemainingSeconds,
+    expiredNotice,
+    cartConflict,
+    isMutating: cartMutating,
+    upsertSelection,
+    removeSeat,
+    updateGaQuantity,
+    clearCart,
+    applyPromo: applyCartPromo,
+    removePromo: removeCartPromo,
+    updateCustomerInfo,
+    resolveConflict,
+    markCheckoutComplete,
+    clearExpiredNotice
+  } = useCart();
 
   // Steps: 'SEAT_SELECTION' | 'IDENTIFICATION' | 'ORDER_SUMMARY' | 'CONFIRMED'
   const [step, setStep] = useState('SEAT_SELECTION');
 
-  // Seats State
+  // Seats & GA State
   const [selectedSeats, setSelectedSeats] = useState([]);
+  const [gaQuantities, setGaQuantities] = useState({});
   const [soldSeats, setSoldSeats] = useState(new Set());
   const [heldSeats, setHeldSeats] = useState(new Set());
-  const [holdReference, setHoldReference] = useState(null);
-  const [heldUntil, setHeldUntil] = useState(null);
-  const [secondsRemaining, setSecondsRemaining] = useState(600);
   const [seatConflictError, setSeatConflictError] = useState(null);
   const [loadingSeats, setLoadingSeats] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   // Customer Identification State
   const [idMethod, setIdMethod] = useState('quick'); // 'quick' | 'google' | 'login'
@@ -59,37 +84,87 @@ export default function UnifiedBookingModal({
   const [isProcessingBooking, setIsProcessingBooking] = useState(false);
   const [confirmedBookingData, setConfirmedBookingData] = useState(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const checkoutIdemKeyRef = useRef(null);
 
   // Promo Code State
   const [promoCodeInput, setPromoCodeInput] = useState('');
-  const [appliedPromo, setAppliedPromo] = useState(null);
-  const [promoDiscount, setPromoDiscount] = useState(0);
   const [promoError, setPromoError] = useState(null);
   const [validatingPromo, setValidatingPromo] = useState(false);
 
-  const sessionId = `${movie?.releaseDate || 'show'}_${selectedShowtime.replace(/\s+/g, '')}`;
+  const sessionId = `${movie?.event_date || movie?.releaseDate || 'upcoming'}_${selectedShowtime.replace(/\s+/g, '')}`;
+  const isGeneralAdmission = movie?.seating_mode === 'general_admission';
 
-  // Prepopulate customer info if authenticated
+  const isActiveCartForThisEvent = Boolean(
+    cart &&
+    cart.status === 'active' &&
+    cartRemainingSeconds > 0 &&
+    (cart.event?.id === movie?.id || cart.event?.slug === movie?.slug) &&
+    (!cart.event?.showtime || cart.event.showtime === selectedShowtime)
+  );
+
+  const holdReference = isActiveCartForThisEvent ? cart.holdReference : null;
+  const heldUntil = isActiveCartForThisEvent ? cart.expiresAt : null;
+  const secondsRemaining = isActiveCartForThisEvent ? cartRemainingSeconds : 0;
+
+  // Prepopulate customer info from signed-in user or persisted Quick Order info
   useEffect(() => {
     if (user) {
-      setCustomerInfo({
-        name: user.user_metadata?.first_name 
+      setCustomerInfo((prev) => ({
+        name: user.user_metadata?.first_name
           ? `${user.user_metadata.first_name} ${user.user_metadata.last_name || ''}`.trim()
-          : (user.email?.split('@')[0] || ''),
-        email: user.email || '',
-        phone: user.user_metadata?.phone || '+971500000000'
-      });
+          : (prev.name || user.email?.split('@')[0] || ''),
+        email: user.email || prev.email || '',
+        phone: user.user_metadata?.phone || prev.phone || '+971500000000'
+      }));
+    } else if (cart?.customerInfo && (cart.customerInfo.email || cart.customerInfo.name)) {
+      setCustomerInfo((prev) => ({
+        name: prev.name || cart.customerInfo.name || '',
+        email: prev.email || cart.customerInfo.email || '',
+        phone: prev.phone || cart.customerInfo.phone || ''
+      }));
     }
-  }, [user]);
+  }, [user, cart?.customerInfo]);
 
-  // Load live seats status on open
+  // Restore active cart & load live seats status on open
   useEffect(() => {
     if (!isOpen || !movie) return;
 
-    setStep('SEAT_SELECTION');
-    setSelectedSeats([]);
     setSeatConflictError(null);
     setConfirmedBookingData(null);
+    setConfirmClearOpen(false);
+
+    if (isActiveCartForThisEvent) {
+      setSelectedSeats(cart.seats || []);
+      const restoredGa = {};
+      (cart.items || []).forEach((it) => {
+        if (it.ticketTypeId) restoredGa[it.ticketTypeId] = it.quantity;
+      });
+      setGaQuantities(restoredGa);
+
+      if (initialMode === 'select') {
+        setStep('SEAT_SELECTION');
+      } else if (
+        initialMode === 'checkout' ||
+        (user && customerInfo.email && customerInfo.phone) ||
+        (cart.customerInfo?.email && cart.customerInfo?.phone && cart.customerInfo?.name)
+      ) {
+        setStep('ORDER_SUMMARY');
+        notifyCheckoutStartedApi().catch(() => {});
+      } else {
+        setStep('IDENTIFICATION');
+      }
+    } else {
+      setStep('SEAT_SELECTION');
+      setSelectedSeats([]);
+      if (isGeneralAdmission) {
+        const firstCat = movie.ticket_types?.[0];
+        if (firstCat?.id) {
+          setGaQuantities({ [firstCat.id]: Math.max(1, Number(initialQuantity) || 1) });
+        }
+      } else {
+        setGaQuantities({});
+      }
+    }
 
     const loadSeats = async () => {
       setLoadingSeats(true);
@@ -97,10 +172,10 @@ export default function UnifiedBookingModal({
         eventId: movie.id || movie.slug,
         sessionId,
         showtime: selectedShowtime,
-        date: movie.releaseDate
+        date: movie.event_date || movie.releaseDate,
+        holdReference: isActiveCartForThisEvent ? cart.holdReference : undefined
       });
 
-      // Also merge any local bookings from localStorage for this event/showtime
       const localSold = [];
       try {
         const local = JSON.parse(localStorage.getItem('tm_local_bookings') || '[]');
@@ -129,7 +204,7 @@ export default function UnifiedBookingModal({
             b.seats.split(',').forEach((s) => s && localSold.push(s.trim().toUpperCase()));
           }
         });
-      } catch (e) {}
+      } catch (_) {}
 
       if (res && res.success) {
         const serverSold = (res.soldSeats || []).map((s) => String(s).trim().toUpperCase());
@@ -142,33 +217,27 @@ export default function UnifiedBookingModal({
     };
 
     loadSeats();
-  }, [isOpen, movie, selectedShowtime]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, movie?.id, selectedShowtime, initialMode]);
 
-  // 10-Minute Hold Countdown Timer
+  // Reset per-attempt idempotency key when seats or cart contents change
   useEffect(() => {
-    if (!heldUntil) return;
+    checkoutIdemKeyRef.current = null;
+  }, [cart?.id, cart?.seats?.join(','), cart?.totalQuantity]);
 
-    const interval = setInterval(() => {
-      const remainingMs = new Date(heldUntil).getTime() - Date.now();
-      const secs = Math.max(0, Math.floor(remainingMs / 1000));
-      setSecondsRemaining(secs);
-
-      if (secs <= 0) {
-        clearInterval(interval);
-        setSeatConflictError('Your 10-minute seat hold has expired. Please re-select your seats.');
-        setStep('SEAT_SELECTION');
-        setSelectedSeats([]);
-        setHoldReference(null);
-        setHeldUntil(null);
-      }
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [heldUntil]);
+  // React immediately when CartContext detects server-side reservation expiry while modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    if (expiredNotice && step !== 'CONFIRMED' && step !== 'SEAT_SELECTION') {
+      setSelectedSeats([]);
+      setSeatConflictError('Your Seat Reservation Has Expired. Your selected seats have been released. Please select your tickets again to continue.');
+      setStep('SEAT_SELECTION');
+    }
+  }, [isOpen, expiredNotice, step]);
 
   if (!isOpen || !movie) return null;
 
-  // Authoritative dynamic ticket category & row pricing calculation (no hardcoded Standard/Premium/VIP)
+  // Authoritative dynamic ticket category & row pricing calculation
   const seatRows = buildSeatRowsForEvent(movie);
   const availability = evaluateEventAvailability(movie, {
     soldSeats,
@@ -190,56 +259,53 @@ export default function UnifiedBookingModal({
     return cfg ? Number(cfg.price) : Number(movie.startingPrice || 120);
   };
 
-  const orderTotals = calculateOrderTotals({
-    items: selectedSeats.map((s) => ({ price: calculateSeatPrice(s), quantity: 1 })),
-    discountFils: toFils(promoDiscount),
+  // Authoritative Order Summary totals (uses persisted server cart totals in Step 3 when synced)
+  const localSelectedItems = isGeneralAdmission
+    ? availability.categories
+        .filter((c) => Number(gaQuantities[c.id]) > 0)
+        .map((c) => ({ price: Number(c.price), quantity: Number(gaQuantities[c.id]) }))
+    : selectedSeats.map((s) => ({ price: calculateSeatPrice(s), quantity: 1 }));
+
+  const localOrderTotals = calculateOrderTotals({
+    items: localSelectedItems,
+    discountFils: isActiveCartForThisEvent ? toFils(cart.pricing?.discountAed || 0) : 0,
     vatInclusive: Boolean(movie.vat_inclusive),
     vatRate: Number(movie.vat_rate ?? 0.05),
     serviceFeeFils: toFils(movie.service_fee ?? 0),
   });
 
-  const subtotal = orderTotals.subtotalAed;
-  const vat = orderTotals.vatAed;
-  const serviceFee = orderTotals.feeAed;
-  const totalAmount = orderTotals.totalAed;
+  const appliedPromo = isActiveCartForThisEvent ? cart.appliedPromo : null;
+  const promoDiscount = isActiveCartForThisEvent ? (cart.pricing?.discountAed || 0) : 0;
+  const subtotal = (step === 'ORDER_SUMMARY' && isActiveCartForThisEvent) ? cart.pricing.subtotalAed : localOrderTotals.subtotalAed;
+  const vat = (step === 'ORDER_SUMMARY' && isActiveCartForThisEvent) ? cart.pricing.vatAed : localOrderTotals.vatAed;
+  const serviceFee = (step === 'ORDER_SUMMARY' && isActiveCartForThisEvent) ? cart.pricing.feeAed : localOrderTotals.feeAed;
+  const totalAmount = (step === 'ORDER_SUMMARY' && isActiveCartForThisEvent) ? cart.pricing.totalAed : localOrderTotals.totalAed;
+  const totalGaCount = Object.values(gaQuantities).reduce((sum, q) => sum + (Number(q) || 0), 0);
 
   const handleApplyPromo = async () => {
-    if (!promoCodeInput.trim()) return;
+    if (!promoCodeInput.trim() || !cart?.id) return;
     setValidatingPromo(true);
     setSeatConflictError(null);
     setPromoError(null);
     try {
-      const res = await fetch('/api/admin-promo-codes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'validate',
-          code: promoCodeInput.trim(),
-          orderAmount: subtotal,
-          eventId: movie.id || movie.slug,
-          customerEmail: customerInfo.email
-        })
-      });
-      const data = await res.json();
+      const data = await applyCartPromo(promoCodeInput.trim(), customerInfo.email || user?.email || null);
       if (data.success && data.valid) {
-        setAppliedPromo(data.code);
-        setPromoDiscount(data.discount_amount);
+        setPromoCodeInput('');
         setPromoError(null);
       } else {
         setPromoError(data.error || 'Invalid promo code');
       }
-    } catch (e) {
+    } catch (_) {
       setPromoError('Failed to validate promo code. Please try again.');
     } finally {
       setValidatingPromo(false);
     }
   };
 
-  const handleRemovePromo = () => {
-    setAppliedPromo(null);
-    setPromoDiscount(0);
-    setPromoCodeInput('');
+  const handleRemovePromo = async () => {
     setPromoError(null);
+    setPromoCodeInput('');
+    await removeCartPromo();
   };
 
   // Seat toggle handler
@@ -247,57 +313,60 @@ export default function UnifiedBookingModal({
     if (soldSeats.has(seatId) || heldSeats.has(seatId)) return;
     setSeatConflictError(null);
 
-    setSelectedSeats(prev => {
+    setSelectedSeats((prev) => {
       if (prev.includes(seatId)) {
-        return prev.filter(s => s !== seatId);
-      } else {
-        if (prev.length >= 8) {
-          alert('Maximum 8 seats per booking transaction.');
-          return prev;
-        }
-        return [...prev, seatId].sort();
+        return prev.filter((s) => s !== seatId);
       }
+      if (prev.length >= 8) {
+        setSeatConflictError('Maximum 8 seats per reservation transaction.');
+        return prev;
+      }
+      return [...prev, seatId].sort();
     });
   };
 
-  // Step 1 -> Step 2: Confirm seats and establish real 10-minute hold
+  // Step 1 -> Step 2/3: Confirm selection atomically into persistent Cart (never resets existing active deadline)
   const handleConfirmSeatsAndHold = async () => {
-    if (selectedSeats.length === 0) return;
+    if (isGeneralAdmission ? totalGaCount === 0 : selectedSeats.length === 0) return;
 
     setLoadingSeats(true);
     setSeatConflictError(null);
+    clearExpiredNotice();
 
-    const res = await createSeatHold({
+    const gaItemsPayload = isGeneralAdmission
+      ? Object.entries(gaQuantities)
+          .filter(([, q]) => Number(q) > 0)
+          .map(([ticketTypeId, quantity]) => ({ ticketTypeId, quantity: Number(quantity) }))
+      : [];
+
+    const res = await upsertSelection({
+      cartId: isActiveCartForThisEvent ? cart.id : null,
       eventId: movie.id || movie.slug,
-      sessionId,
       showtime: selectedShowtime,
-      date: movie.releaseDate,
-      seats: selectedSeats,
-      heldBy: user?.email || customerInfo.email || 'guest',
-      holdReference: holdReference || null
+      eventDate: movie.event_date || movie.releaseDate,
+      seatingMode: isGeneralAdmission ? 'general_admission' : 'assigned',
+      seats: isGeneralAdmission ? [] : selectedSeats,
+      items: gaItemsPayload,
+      customerInfo
     });
 
     setLoadingSeats(false);
 
-    if (res && res.success) {
-      setHoldReference(res.holdReference);
-      setHeldUntil(res.heldUntil);
-      setSecondsRemaining(res.remainingSeconds || 600);
-
-      // If user is already authenticated with full profile, jump directly to order summary
+    if (res && res.success && res.cart) {
       if (user && customerInfo.email && customerInfo.phone) {
         setStep('ORDER_SUMMARY');
+        notifyCheckoutStartedApi().catch(() => {});
       } else {
         setStep('IDENTIFICATION');
       }
     } else {
-      setSeatConflictError(res.error || 'Selected seats could not be held. Please choose other seats.');
-      // Refresh seat status
+      setSeatConflictError(res?.error || 'Selected tickets could not be held. Please review availability.');
       const updated = await getSeatStatus({
         eventId: movie.id || movie.slug,
         sessionId,
         showtime: selectedShowtime,
-        date: movie.releaseDate
+        date: movie.event_date || movie.releaseDate,
+        holdReference: isActiveCartForThisEvent ? cart.holdReference : undefined
       });
       if (updated && updated.success) {
         setSoldSeats(new Set(updated.soldSeats || []));
@@ -306,26 +375,30 @@ export default function UnifiedBookingModal({
     }
   };
 
-  // Quick Order submit
-  const handleQuickOrderSubmit = (e) => {
+  // Quick Order submit (persists contact details onto active cart)
+  const handleQuickOrderSubmit = async (e) => {
     e.preventDefault();
     if (!customerInfo.email || !customerInfo.name || !customerInfo.phone) {
       setAuthError('Please fill in your name, email, and mobile number.');
       return;
     }
     setAuthError(null);
+    await updateCustomerInfo(customerInfo);
     setStep('ORDER_SUMMARY');
+    notifyCheckoutStartedApi().catch(() => {});
   };
 
-  // Supabase Google Auth
+  // Supabase Google Auth (saves checkout return URL so customer comes straight back to their preserved cart!)
   const handleGoogleAuth = async () => {
     setAuthLoading(true);
     setAuthError(null);
+    const checkoutReturnPath = `/events/${movie.slug || movie.id}?checkout=1`;
+    saveAuthReturnPath(checkoutReturnPath);
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: window.location.href
+          redirectTo: `${window.location.origin}/auth/callback`
         }
       });
       if (error) throw error;
@@ -364,7 +437,9 @@ export default function UnifiedBookingModal({
           });
         } catch (_) {}
       }
+      await updateCustomerInfo(customerInfo);
       setStep('ORDER_SUMMARY');
+      notifyCheckoutStartedApi().catch(() => {});
     } catch (err) {
       setAuthError(err.message || 'Failed to update profile.');
     } finally {
@@ -372,7 +447,7 @@ export default function UnifiedBookingModal({
     }
   };
 
-  // Supabase Email Login / Sign Up with strict email normalization & untouched password
+  // Supabase Email Login / Sign Up with Cart Transfer
   const handleEmailAuth = async (e) => {
     e.preventDefault();
     setAuthLoading(true);
@@ -394,9 +469,9 @@ export default function UnifiedBookingModal({
 
     try {
       if (loginForm.isSignUp) {
-        const { data, error } = await supabase.auth.signUp({
+        const { error } = await supabase.auth.signUp({
           email: normalizedEmail,
-          password: loginForm.password // password untouched
+          password: loginForm.password
         });
         if (error) {
           const msg = (error.message || '').toLowerCase();
@@ -405,16 +480,19 @@ export default function UnifiedBookingModal({
           }
           throw error;
         }
-        setCustomerInfo(prev => ({
-          ...prev,
+        const nextInfo = {
+          ...customerInfo,
           email: normalizedEmail,
-          name: prev.name || normalizedEmail.split('@')[0]
-        }));
+          name: customerInfo.name || normalizedEmail.split('@')[0]
+        };
+        setCustomerInfo(nextInfo);
+        await updateCustomerInfo(nextInfo);
         setStep('ORDER_SUMMARY');
+        notifyCheckoutStartedApi().catch(() => {});
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
           email: normalizedEmail,
-          password: loginForm.password // password untouched
+          password: loginForm.password
         });
         if (error) {
           const msg = (error.message || '').toLowerCase();
@@ -425,13 +503,16 @@ export default function UnifiedBookingModal({
           }
           throw new Error('Incorrect email or password. Please check your details and try again.');
         }
-        setCustomerInfo(prev => ({
-          ...prev,
+        const nextInfo = {
+          ...customerInfo,
           email: data.user.email,
-          name: data.user.user_metadata?.first_name || prev.name || data.user.email.split('@')[0],
-          phone: data.user.user_metadata?.phone || prev.phone || ''
-        }));
+          name: data.user.user_metadata?.first_name || customerInfo.name || data.user.email.split('@')[0],
+          phone: data.user.user_metadata?.phone || customerInfo.phone || ''
+        };
+        setCustomerInfo(nextInfo);
+        await updateCustomerInfo(nextInfo);
         setStep('ORDER_SUMMARY');
+        notifyCheckoutStartedApi().catch(() => {});
       }
     } catch (err) {
       setAuthError(err.message || 'Incorrect email or password. Please check your details and try again.');
@@ -440,58 +521,78 @@ export default function UnifiedBookingModal({
     }
   };
 
-  // Final Demo Booking Payment Trigger
+  // Individual Seat Removal inside Cart/Order Summary
+  const handleRemoveSingleSeatInSummary = async (seatId) => {
+    const res = await removeSeat(seatId);
+    if (res?.success) {
+      setSelectedSeats(res.cart?.seats || []);
+    }
+  };
+
+  // Remove Entire Cart inside Order Summary
+  const handleConfirmClearAllInSummary = async () => {
+    await clearCart();
+    setSelectedSeats([]);
+    setGaQuantities({});
+    setConfirmClearOpen(false);
+  };
+
+  // Idempotent Demo Booking Confirmation
   const handleCompleteDemoBooking = async () => {
+    if (!isActiveCartForThisEvent || !cart || cart.totalQuantity <= 0 || secondsRemaining <= 0) {
+      setSeatConflictError('Your cart is empty or your 10-minute reservation has expired.');
+      return;
+    }
+
     setIsProcessingBooking(true);
     setSeatConflictError(null);
 
-    const dominantTier = selectedSeats.length > 0 ? getSeatTier(selectedSeats[0]) : 'Standard';
+    if (!checkoutIdemKeyRef.current) {
+      checkoutIdemKeyRef.current = `idem_${cart.id}_${Date.now()}`;
+    }
+
+    const ref = readStoredCartRef();
+    const accessToken = await getAccessToken();
+    const dominantTier = cart.items?.[0]?.categoryName || (selectedSeats.length > 0 ? getSeatTier(selectedSeats[0]) : 'Standard Admission');
 
     try {
       const res = await createDemoBooking({
         eventId: movie.id || movie.slug,
         showtime: selectedShowtime,
-        ticketQuantity: selectedSeats.length,
+        ticketQuantity: cart.totalQuantity,
         ticketType: dominantTier,
         ticketTier: dominantTier,
-        seats: selectedSeats,
-        holdReference: holdReference,
+        seats: cart.seats || selectedSeats,
+        holdReference: cart.holdReference,
+        cartId: cart.id,
+        guestSessionToken: ref?.guestSessionToken || null,
+        idempotencyKey: checkoutIdemKeyRef.current,
+        accessToken,
         customerInfo: {
-          name: customerInfo.name || 'Valued Guest',
-          email: customerInfo.email,
-          phone: customerInfo.phone
+          name: customerInfo.name || cart.customerInfo?.name || 'Valued Guest',
+          email: customerInfo.email || cart.customerInfo?.email,
+          phone: customerInfo.phone || cart.customerInfo?.phone
         },
         userId: user?.id || null,
-        promoCode: appliedPromo
+        promoCode: cart.appliedPromo
       });
 
       if (!res.success) {
+        if (res.code === 'CART_EXPIRED') {
+          setStep('SEAT_SELECTION');
+        }
         throw new Error(res.error || 'Failed to complete demo booking');
       }
 
-      // Immediately mark purchased seats as sold in local state
-      const upperSeats = selectedSeats.map((s) => String(s).trim().toUpperCase());
+      const upperSeats = (cart.seats || selectedSeats).map((s) => String(s).trim().toUpperCase());
       setSoldSeats((prev) => new Set([...prev, ...upperSeats]));
 
-      // Save to client persistence for immediate visibility in /my-tickets and /my-bookings
-      if (res.booking) saveLocalBookings([res.booking]);
-      if (res.tickets) saveLocalTickets(res.tickets);
+      if (!res.idempotentReplay) {
+        if (res.booking) saveLocalBookings([res.booking]);
+        if (res.tickets) saveLocalTickets(res.tickets);
+      }
 
-      // Confirm with server seat hold registry
-      fetch('/api/seat-hold', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'confirm_seats',
-          eventId: movie.id || movie.slug,
-          sessionId,
-          showtime: selectedShowtime,
-          date: movie.releaseDate,
-          seats: upperSeats,
-          holdReference
-        })
-      }).catch(() => {});
-
+      markCheckoutComplete();
       setConfirmedBookingData(res);
       setStep('CONFIRMED');
     } catch (err) {
@@ -502,21 +603,15 @@ export default function UnifiedBookingModal({
     }
   };
 
-  // Close modal and cleanup holds
+  // Close modal cleanly WITHOUT destroying the customer's persisted 10-minute cart reservation!
   const handleClose = () => {
-    if (holdReference && step !== 'CONFIRMED') {
-      releaseSeatHold({
-        eventId: movie.id || movie.slug,
-        sessionId,
-        holdReference
-      }).catch(() => {});
-    }
     onClose();
   };
 
   const formatTimer = (secs) => {
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
+    const safe = Math.max(0, Number(secs) || 0);
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
@@ -638,93 +733,141 @@ export default function UnifiedBookingModal({
               </div>
             )}
 
-            {/* Cinema Screen Curve */}
-            <div className="mb-8 text-center">
-              <div className="relative max-w-md mx-auto h-8 flex items-center justify-center">
-                <div className="absolute inset-0 border-t-4 border-[#7A1F2B]/40 rounded-[100%] shadow-[0_-8px_16px_rgba(122,31,43,0.1)]" />
-                <span className="text-[10px] font-bold tracking-[0.3em] uppercase text-[#7A1F2B]/70 bg-[#FFFDF8] px-4 z-10">
-                  {t('booking.screenThisWay')}
-                </span>
+            {/* Cinema Screen Curve OR General Admission Header */}
+            {!isGeneralAdmission && (
+              <div className="mb-8 text-center">
+                <div className="relative max-w-md mx-auto h-8 flex items-center justify-center">
+                  <div className="absolute inset-0 border-t-4 border-[#7A1F2B]/40 rounded-[100%] shadow-[0_-8px_16px_rgba(122,31,43,0.1)]" />
+                  <span className="text-[10px] font-bold tracking-[0.3em] uppercase text-[#7A1F2B]/70 bg-[#FFFDF8] px-4 z-10">
+                    {t('booking.screenThisWay')}
+                  </span>
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Seat Map Grid - Dynamic rows bound to configured ticket_types */}
-            <div className="space-y-2.5 max-w-xl mx-auto overflow-x-auto pb-4 seat-map-container ltr-lock" dir="ltr">
-              {seatRows.map(({ row, tier, categoryId, seats }) => {
-                const catAvail = availability.categories.find((c) => c.id === categoryId);
-                const isCategorySoldOut = Boolean(catAvail?.permanentlySoldOut);
-                return (
-                  <div key={row} className="flex items-center justify-center gap-2">
-                    <span className="w-5 text-right font-mono text-xs font-bold text-neutral-400">{row}</span>
-                    <div className="flex items-center gap-1.5">
-                      {Array.from({ length: seats }).map((_, idx) => {
-                        const seatNum = idx + 1;
-                        const seatId = `${row}${seatNum}`;
-                        const isSelected = selectedSeats.includes(seatId);
-                        const isSold = soldSeats.has(seatId) || isCategorySoldOut;
-                        const isHeld = !isSold && heldSeats.has(seatId);
-
-                        let btnStyle = 'bg-white border-[#EDE3D5] text-[#292725] hover:border-[#7A1F2B] hover:shadow-xs';
-                        if (isSelected) {
-                          btnStyle = 'bg-[#7A1F2B] border-[#7A1F2B] text-white shadow-md font-bold scale-105';
-                        } else if (isSold) {
-                          btnStyle = 'bg-neutral-200/80 border-neutral-300 text-neutral-400 cursor-not-allowed line-through';
-                        } else if (isHeld) {
-                          btnStyle = 'bg-amber-100/70 border-amber-300 text-amber-700 cursor-not-allowed';
-                        }
-
-                        return (
-                          <button
-                            key={seatId}
-                            onClick={() => handleToggleSeat(seatId)}
-                            disabled={isSold || isHeld || !availability.isBookable}
-                            title={`${seatId} (${tier} - AED ${calculateSeatPrice(seatId)}${isCategorySoldOut ? ' - SOLD OUT' : ''})`}
-                            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg border text-[11px] font-medium flex items-center justify-center transition-all duration-150 ${btnStyle}`}
-                          >
-                            {isSelected ? <Check size={12} strokeWidth={3} /> : seatNum}
-                          </button>
-                        );
-                      })}
+            {/* Assigned Seat Map OR General Admission Quantity Picker */}
+            {isGeneralAdmission ? (
+              <div className="space-y-3 max-w-xl mx-auto pb-4">
+                {availability.categories.map((cat) => {
+                  const qty = Number(gaQuantities[cat.id] || 0);
+                  const maxForCat = Math.min(8 - (totalGaCount - qty), cat.remainingAvailable);
+                  return (
+                    <div
+                      key={cat.id}
+                      className="p-4 rounded-2xl bg-white border border-[#EDE3D5] flex items-center justify-between gap-4"
+                    >
+                      <div>
+                        <h4 className="font-bold text-sm text-[#292725]">{cat.name}</h4>
+                        <p className="text-xs text-neutral-500">
+                          {cat.section || 'General Admission'} · {formatPrice(cat.price)} each · {cat.remainingAvailable} available
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 bg-[#FAF6EE] border border-[#EDE3D5] rounded-xl p-1">
+                        <button
+                          type="button"
+                          disabled={qty <= 0 || !availability.isBookable}
+                          onClick={() => setGaQuantities((prev) => ({ ...prev, [cat.id]: Math.max(0, qty - 1) }))}
+                          className="w-8 h-8 rounded-lg bg-white text-[#292725] font-bold flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <span className="w-7 text-center font-mono text-sm font-bold">{qty}</span>
+                        <button
+                          type="button"
+                          disabled={qty >= maxForCat || !availability.isBookable}
+                          onClick={() => setGaQuantities((prev) => ({ ...prev, [cat.id]: Math.min(maxForCat, qty + 1) }))}
+                          className="w-8 h-8 rounded-lg bg-white text-[#292725] font-bold flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
                     </div>
-                    <span className="w-5 text-left font-mono text-xs font-bold text-neutral-400">{row}</span>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2.5 max-w-xl mx-auto overflow-x-auto pb-4 seat-map-container ltr-lock" dir="ltr">
+                  {seatRows.map(({ row, tier, categoryId, seats }) => {
+                    const catAvail = availability.categories.find((c) => c.id === categoryId);
+                    const isCategorySoldOut = Boolean(catAvail?.permanentlySoldOut);
+                    return (
+                      <div key={row} className="flex items-center justify-center gap-2">
+                        <span className="w-5 text-right font-mono text-xs font-bold text-neutral-400">{row}</span>
+                        <div className="flex items-center gap-1.5">
+                          {Array.from({ length: seats }).map((_, idx) => {
+                            const seatNum = idx + 1;
+                            const seatId = `${row}${seatNum}`;
+                            const isSelected = selectedSeats.includes(seatId);
+                            const isSold = soldSeats.has(seatId) || isCategorySoldOut;
+                            const isHeld = !isSold && heldSeats.has(seatId);
 
-            {/* Legend */}
-            <div className="flex flex-wrap items-center justify-center gap-6 pt-6 border-t border-[#EDE3D5]/60 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="w-4 h-4 rounded bg-white border border-[#EDE3D5]" />
-                <span className="text-neutral-600">{isRtl ? 'متاح' : 'Available'}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-4 h-4 rounded bg-[#7A1F2B] border border-[#7A1F2B]" />
-                <span className="text-neutral-600">{isRtl ? 'محدد' : 'Selected'}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-4 h-4 rounded bg-amber-100 border border-amber-300" />
-                <span className="text-neutral-600">{isRtl ? 'محجوز مؤقتاً (10 دقائق)' : 'Held (10m Lock)'}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-4 h-4 rounded bg-neutral-200 border border-neutral-300" />
-                <span className="text-neutral-600">{isRtl ? 'مباع' : 'Sold'}</span>
-              </div>
-            </div>
+                            let btnStyle = 'bg-white border-[#EDE3D5] text-[#292725] hover:border-[#7A1F2B] hover:shadow-xs';
+                            if (isSelected) {
+                              btnStyle = 'bg-[#7A1F2B] border-[#7A1F2B] text-white shadow-md font-bold scale-105';
+                            } else if (isSold) {
+                              btnStyle = 'bg-neutral-200/80 border-neutral-300 text-neutral-400 cursor-not-allowed line-through';
+                            } else if (isHeld) {
+                              btnStyle = 'bg-amber-100/70 border-amber-300 text-amber-700 cursor-not-allowed';
+                            }
+
+                            return (
+                              <button
+                                key={seatId}
+                                onClick={() => handleToggleSeat(seatId)}
+                                disabled={isSold || isHeld || !availability.isBookable}
+                                title={`${seatId} (${tier} - AED ${calculateSeatPrice(seatId)}${isCategorySoldOut ? ' - SOLD OUT' : ''})`}
+                                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg border text-[11px] font-medium flex items-center justify-center transition-all duration-150 ${btnStyle}`}
+                              >
+                                {isSelected ? <Check size={12} strokeWidth={3} /> : seatNum}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="w-5 text-left font-mono text-xs font-bold text-neutral-400">{row}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Legend */}
+                <div className="flex flex-wrap items-center justify-center gap-6 pt-6 border-t border-[#EDE3D5]/60 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="w-4 h-4 rounded bg-white border border-[#EDE3D5]" />
+                    <span className="text-neutral-600">{isRtl ? 'متاح' : 'Available'}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-4 h-4 rounded bg-[#7A1F2B] border border-[#7A1F2B]" />
+                    <span className="text-neutral-600">{isRtl ? 'محدد' : 'Selected'}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-4 h-4 rounded bg-amber-100 border border-amber-300" />
+                    <span className="text-neutral-600">{isRtl ? 'محجوز مؤقتاً (10 دقائق)' : 'Held (10m Lock)'}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-4 h-4 rounded bg-neutral-200 border border-neutral-300" />
+                    <span className="text-neutral-600">{isRtl ? 'مباع' : 'Sold'}</span>
+                  </div>
+                </div>
+              </>
+            )}
 
             {/* Sticky Bottom Booking Bar */}
             <div className="mt-6 p-4 rounded-2xl bg-white border border-[#EDE3D5] flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm">
               <div>
                 <span className="text-[11px] uppercase tracking-wider text-neutral-400 font-bold block">
-                  {t('booking.selectedSeats')}
+                  {isGeneralAdmission ? 'Selected Tickets' : t('booking.selectedSeats')}
                 </span>
                 <div className="flex items-center gap-2 mt-0.5">
                   <span className="font-playfair text-lg font-bold text-[#7A1F2B] no-mirror" dir="ltr">
-                    {selectedSeats.length > 0 ? selectedSeats.join(', ') : (isRtl ? 'لم يتم تحديد مقاعد' : 'None selected')}
+                    {isGeneralAdmission
+                      ? (totalGaCount > 0 ? `${totalGaCount} General Admission` : 'None selected')
+                      : (selectedSeats.length > 0 ? selectedSeats.join(', ') : (isRtl ? 'لم يتم تحديد مقاعد' : 'None selected'))}
                   </span>
-                  {selectedSeats.length > 0 && (
+                  {(!isGeneralAdmission ? selectedSeats.length : totalGaCount) > 0 && (
                     <span className="text-xs px-2 py-0.5 rounded-full bg-[#FAF6EE] text-[#7A1F2B] font-semibold border border-[#EDE3D5]">
-                      {selectedSeats.length} {isRtl ? 'تذاكر' : (selectedSeats.length === 1 ? 'Seat' : 'Seats')}
+                      {isGeneralAdmission ? totalGaCount : selectedSeats.length}{' '}
+                      {isRtl ? 'تذاكر' : ((isGeneralAdmission ? totalGaCount : selectedSeats.length) === 1 ? 'Ticket' : 'Tickets')}
                     </span>
                   )}
                 </div>
@@ -749,12 +892,12 @@ export default function UnifiedBookingModal({
 
                 <button
                   onClick={handleConfirmSeatsAndHold}
-                  disabled={selectedSeats.length === 0 || loadingSeats}
-                  className="px-6 py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-2 text-sm uppercase tracking-wider"
+                  disabled={(isGeneralAdmission ? totalGaCount === 0 : selectedSeats.length === 0) || loadingSeats}
+                  className="px-6 py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-2 text-sm uppercase tracking-wider cursor-pointer"
                 >
-                  {loadingSeats 
-                    ? (isRtl ? 'جاري الحجز...' : 'Reserving...') 
-                    : (isRtl ? '← تأكيد المقاعد' : 'Confirm Seats →')}
+                  {loadingSeats
+                    ? (isRtl ? 'جاري الحجز...' : 'Reserving...')
+                    : (holdReference ? 'Update Cart & Continue →' : (isRtl ? '← تأكيد المقاعد' : 'Confirm Seats →'))}
                 </button>
               </div>
             </div>
@@ -1010,29 +1153,199 @@ export default function UnifiedBookingModal({
         {/* STEP 3: ORDER SUMMARY */}
         {step === 'ORDER_SUMMARY' && (
           <div className="p-6">
+            {cartConflict ? (
+              <div className="bg-white p-6 rounded-2xl border border-[#EDE3D5] space-y-4">
+                <h4 className="font-playfair text-xl font-bold text-[#292725]">
+                  Choose Which Active Cart Reservation to Keep
+                </h4>
+                <p className="text-xs text-neutral-600">
+                  Your account already has another active reservation. Select which reservation to proceed with so duplicate bookings cannot occur.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {cartConflict.guestCart && (
+                    <button
+                      type="button"
+                      onClick={() => resolveConflict('keep_guest')}
+                      className="p-4 rounded-xl border border-[#7A1F2B] bg-[#FAF6EE] text-left space-y-1 cursor-pointer"
+                    >
+                      <strong className="text-xs text-[#7A1F2B] uppercase block">Keep Current Selection</strong>
+                      <span className="text-sm font-bold block">{cartConflict.guestCart.event?.title}</span>
+                      <span className="text-xs text-neutral-600">AED {cartConflict.guestCart.pricing?.totalAed}</span>
+                    </button>
+                  )}
+                  {cartConflict.accountCart && (
+                    <button
+                      type="button"
+                      onClick={() => resolveConflict('keep_account')}
+                      className="p-4 rounded-xl border border-[#EDE3D5] bg-white text-left space-y-1 cursor-pointer"
+                    >
+                      <strong className="text-xs text-neutral-500 uppercase block">Restore Account Cart</strong>
+                      <span className="text-sm font-bold block">{cartConflict.accountCart.event?.title}</span>
+                      <span className="text-xs text-neutral-600">AED {cartConflict.accountCart.pricing?.totalAed}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (!isActiveCartForThisEvent || !cart?.items?.length) ? (
+              <div className="bg-white p-8 rounded-2xl border border-[#EDE3D5] text-center space-y-4 max-w-md mx-auto">
+                <h4 className="font-playfair text-2xl font-bold text-[#292725]">
+                  Your Next Experience Awaits
+                </h4>
+                <p className="text-xs text-neutral-500 leading-relaxed">
+                  Your cart is currently empty. Select seats or explore upcoming events to continue.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-3 justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setStep('SEAT_SELECTION')}
+                    className="px-5 py-2.5 bg-[#7A1F2B] text-white text-xs font-bold uppercase tracking-wider rounded-xl cursor-pointer"
+                  >
+                    Select Tickets
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      navigate('/events');
+                    }}
+                    className="px-5 py-2.5 bg-[#FAF6EE] border border-[#EDE3D5] text-[#292725] text-xs font-bold uppercase tracking-wider rounded-xl cursor-pointer"
+                  >
+                    EXPLORE EVENTS
+                  </button>
+                </div>
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-              
-              {/* Event Poster & Core Info */}
-              <div className="md:col-span-5 bg-white p-4 rounded-2xl border border-[#EDE3D5] flex gap-4">
-                <img
-                  src={movie.image}
-                  alt={movie.title}
-                  className="w-24 h-32 rounded-xl object-cover shrink-0 shadow-md border border-[#EDE3D5] no-mirror"
-                />
-                <div className="flex flex-col justify-between">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#7A1F2B]">
-                      {movie.category}
-                    </span>
-                    <h4 className="font-playfair text-lg font-bold text-[#292725] line-clamp-2">
-                      {movie.title}
-                    </h4>
-                    <p className="text-xs text-neutral-500 mt-1">
-                      {movie.venue}
-                    </p>
+
+              {/* Event Poster & Core Info + Cart Edit/Remove Controls */}
+              <div className="md:col-span-5 space-y-3">
+                <div className="bg-white p-4 rounded-2xl border border-[#EDE3D5] flex gap-4">
+                  <img
+                    src={movie.image}
+                    alt={movie.title}
+                    className="w-24 h-32 rounded-xl object-cover shrink-0 shadow-md border border-[#EDE3D5] no-mirror"
+                  />
+                  <div className="flex flex-col justify-between min-w-0">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#7A1F2B]">
+                        {movie.category}
+                      </span>
+                      <h4 className="font-playfair text-lg font-bold text-[#292725] line-clamp-2">
+                        {movie.title}
+                      </h4>
+                      <p className="text-xs text-neutral-500 mt-1">
+                        {movie.venue}
+                      </p>
+                    </div>
+                    <div className="text-xs font-semibold text-[#7A1F2B]">
+                      {formatGstDate(movie.event_date || movie.releaseDate)} • {formatGstTime(selectedShowtime)} GST
+                    </div>
                   </div>
-                  <div className="text-xs font-semibold text-[#7A1F2B]">
-                    {formatGstDate(movie.event_date || movie.releaseDate)} • {formatGstTime(selectedShowtime)} GST
+                </div>
+
+                {/* Selected Tickets Breakdown with Individual Remove / GA Quantity Controls */}
+                <div className="bg-white p-4 rounded-2xl border border-[#EDE3D5] space-y-3">
+                  <div className="flex items-center justify-between border-b border-[#EDE3D5] pb-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#292725]">
+                      Selected Tickets ({cart.totalQuantity})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setStep('SEAT_SELECTION')}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#7A1F2B] hover:underline cursor-pointer"
+                      >
+                        <Edit3 size={12} /> Edit Tickets
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearOpen(true)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-500 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 size={12} /> Remove All
+                      </button>
+                    </div>
+                  </div>
+
+                  {confirmClearOpen && (
+                    <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs space-y-2">
+                      <p className="font-bold text-red-900">Remove these tickets from your cart?</p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearOpen(false)}
+                          className="px-2.5 py-1 bg-white border border-red-200 rounded-lg font-semibold cursor-pointer"
+                        >
+                          Keep
+                        </button>
+                        <button
+                          type="button"
+                          disabled={cartMutating}
+                          onClick={handleConfirmClearAllInSummary}
+                          className="px-2.5 py-1 bg-red-600 text-white rounded-lg font-bold cursor-pointer"
+                        >
+                          Remove All
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                    {cart.items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#FAF6EE]/70 border border-[#EDE3D5]/70 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-[#292725]">{item.categoryName}</span>
+                            {item.seat && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#7A1F2B] text-white font-mono text-[10px] font-bold ltr-lock" dir="ltr">
+                                Seat {item.seat}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-neutral-500 block">
+                            {item.section}{item.row ? ` · Row ${item.row}` : ''} · {formatPrice(item.unitPriceAed)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {cart.seatingMode === 'general_admission' ? (
+                            <div className="flex items-center gap-1 bg-white border border-[#EDE3D5] rounded-lg px-1 py-0.5">
+                              <button
+                                type="button"
+                                disabled={cartMutating}
+                                onClick={() => updateGaQuantity({ ticketTypeId: item.ticketTypeId, delta: -1 })}
+                                className="p-0.5 hover:text-[#7A1F2B] cursor-pointer"
+                              >
+                                <Minus size={11} />
+                              </button>
+                              <span className="px-1 font-mono font-bold text-[11px]">{item.quantity}</span>
+                              <button
+                                type="button"
+                                disabled={cartMutating || cart.totalQuantity >= 8}
+                                onClick={() => updateGaQuantity({ ticketTypeId: item.ticketTypeId, delta: 1 })}
+                                className="p-0.5 hover:text-[#7A1F2B] cursor-pointer"
+                              >
+                                <Plus size={11} />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={cartMutating}
+                              onClick={() => handleRemoveSingleSeatInSummary(item.seat)}
+                              title={`Remove Seat ${item.seat}`}
+                              aria-label={`Remove Seat ${item.seat}`}
+                              className="p-1.5 rounded-lg bg-white border border-[#EDE3D5] text-neutral-500 hover:text-red-600 hover:border-red-200 transition-colors cursor-pointer"
+                            >
+                              <X size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -1043,20 +1356,34 @@ export default function UnifiedBookingModal({
                   {isRtl ? 'تفاصيل الحجز وملخص الأسعار' : 'Reservation Breakdown'}
                 </h5>
 
+                {cart.promoNotice && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs flex items-start gap-2">
+                    <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                    <span>{cart.promoNotice}</span>
+                  </div>
+                )}
+
+                {seatConflictError && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs flex items-start gap-2">
+                    <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                    <span>{seatConflictError}</span>
+                  </div>
+                )}
+
                 <div className="space-y-2 text-xs">
                   <div className="flex justify-between">
                     <span className="text-neutral-500">{t('booking.selectedSeats')}:</span>
                     <span className="font-bold text-[#7A1F2B] no-mirror" dir="ltr">
-                      {selectedSeats.join(', ')} ({selectedSeats.length} {isRtl ? 'تذاكر' : 'Admissions'})
+                      {cart.seats?.length > 0 ? cart.seats.join(', ') : `${cart.totalQuantity} Admission(s)`} ({cart.totalQuantity} {isRtl ? 'تذاكر' : 'Admissions'})
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-neutral-500">{t('booking.fullName')}:</span>
-                    <span className="font-semibold text-[#292725]">{customerInfo.name}</span>
+                    <span className="font-semibold text-[#292725]">{customerInfo.name || cart.customerInfo?.name}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-neutral-500">{t('booking.email')}:</span>
-                    <span className="font-semibold text-[#292725] ltr-lock" dir="ltr">{customerInfo.email}</span>
+                    <span className="font-semibold text-[#292725] ltr-lock" dir="ltr">{customerInfo.email || cart.customerInfo?.email}</span>
                   </div>
                 </div>
 
@@ -1200,6 +1527,7 @@ export default function UnifiedBookingModal({
               </div>
 
             </div>
+            )}
           </div>
         )}
 

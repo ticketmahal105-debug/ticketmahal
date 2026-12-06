@@ -8,6 +8,7 @@ import {
   getAllBookingsFromStore,
   getAllTicketsFromStore
 } from '../server/services/persistenceService.js';
+import { resolveVerifiedUserFromReq } from './cart.js';
 
 // Helper to initialize Supabase client safely server-side
 function getSupabaseClient() {
@@ -28,6 +29,7 @@ export default async function handler(req, res) {
   }
 
   try {
+    const verifiedUser = await resolveVerifiedUserFromReq(req);
     const {
       eventId,
       showtime,
@@ -37,10 +39,16 @@ export default async function handler(req, res) {
       seats = [],
       promoCode,
       holdReference,
+      cartId = null,
+      guestSessionToken: bodyGuestToken = null,
+      idempotencyKey: bodyIdemKey = null,
       customerInfo = {},
       redirectUrl,
       userId
     } = req.body || {};
+
+    const guestSessionToken = req.headers?.['x-guest-session-token'] || bodyGuestToken || null;
+    const idempotencyKey = req.headers?.['x-idempotency-key'] || bodyIdemKey || null;
 
     const isDemo = req.query?.action === 'demo' || req.body?.action === 'demo' || req.body?.paymentMode === 'demo';
     if (isDemo) {
@@ -54,7 +62,11 @@ export default async function handler(req, res) {
           ticketTier: ticketTier || ticketType || 'Standard Admission',
           seats,
           customerInfo,
-          userId,
+          userId: verifiedUser?.id || userId || null,
+          verifiedUserId: verifiedUser?.id || null,
+          cartId,
+          guestSessionToken,
+          idempotencyKey,
           paymentProvider: 'demo',
           paymentMode: 'demo',
           paymentStatus: 'demo_paid',
@@ -64,6 +76,7 @@ export default async function handler(req, res) {
         });
         return res.status(200).json({
           success: true,
+          idempotentReplay: Boolean(result.idempotentReplay),
           booking: result.booking,
           tickets: result.tickets,
           event: result.event,

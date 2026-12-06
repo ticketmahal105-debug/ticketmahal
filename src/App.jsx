@@ -42,6 +42,9 @@ import TicketVerificationPage from './pages/TicketVerificationPage';
 import { WishlistProvider } from './context/WishlistContext';
 import { CurrencyProvider } from './context/CurrencyContext';
 import { LocationProvider } from './context/LocationContext';
+import { CartProvider } from './context/CartContext';
+import CartDrawer from './components/cart/CartDrawer';
+import CartPage from './pages/CartPage';
 import AdminRoute from './routes/AdminRoute';
 import AdminLayout from './admin/layouts/AdminLayout';
 import AdminDashboard from './admin/pages/AdminDashboard';
@@ -141,13 +144,16 @@ function AuthCallbackHandler() {
 function App() {
   return (
     <AuthProvider>
+      <CartProvider>
       <WishlistProvider>
         <CurrencyProvider>
           <LocationProvider>
             <BrowserRouter>
           <AuthCallbackHandler />
+          <CartDrawer />
           <Routes>
           <Route path="/" element={<Home />} />
+          <Route path="/cart" element={<CartPage />} />
           <Route path="/search" element={<SearchResultsPage />} />
           <Route path="/events" element={<EventsPage />} />
           <Route path="/events/:slug" element={<EventDetailsPage />} />
@@ -274,6 +280,7 @@ function App() {
         </LocationProvider>
         </CurrencyProvider>
       </WishlistProvider>
+      </CartProvider>
     </AuthProvider>
   );
 }

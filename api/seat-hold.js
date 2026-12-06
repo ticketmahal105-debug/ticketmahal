@@ -2,7 +2,15 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { createClient } from '@supabase/supabase-js';
-import { getEventFromStore, getAllBookingsFromStore, getAllTicketsFromStore } from '../server/services/persistenceService.js';
+import {
+  getEventFromStore,
+  getAllBookingsFromStore,
+  getAllTicketsFromStore,
+  getActiveSeatHoldsFromStore,
+  upsertSeatHoldToStore,
+  releaseSeatHoldInStore,
+  expireStaleCartsAndHoldsInStore
+} from '../server/services/persistenceService.js';
 import { evaluateEventAvailability } from '../src/utils/availabilityUtils.js';
 import { buildSeatRowsForEvent } from '../src/utils/pricingUtils.js';
 
@@ -163,20 +171,43 @@ export async function getSoldSeatsFromSupabase(eventId, showtime, supabase) {
 const sessionSeatsStore = new Map();
 
 export function getSessionStore(eventId, sessionId) {
-  const normKey = `${normalizeEventId(eventId)}:${sessionId}`;
+  const targetEventKey = normalizeEventId(eventId);
+  const normKey = `${targetEventKey}:${sessionId}`;
   if (!sessionSeatsStore.has(normKey)) {
     sessionSeatsStore.set(normKey, {
       holds: new Map(),
       soldSeats: new Set()
     });
   }
-  return sessionSeatsStore.get(normKey);
+  const session = sessionSeatsStore.get(normKey);
+
+  // Hydrate persisted active holds from disk store/registry so holds survive server restarts & reloads
+  const persisted = getActiveSeatHoldsFromStore(Date.now());
+  for (const h of persisted) {
+    if (h.eventKey === targetEventKey && h.sessionId === sessionId && !session.holds.has(h.holdReference)) {
+      session.holds.set(h.holdReference, {
+        holdReference: h.holdReference,
+        cartId: h.cartId || null,
+        eventId: h.eventId,
+        sessionId: h.sessionId,
+        seats: Array.isArray(h.seats) ? h.seats : [],
+        items: Array.isArray(h.items) ? h.items : [],
+        heldBy: h.heldBy || 'guest',
+        heldUntil: h.expires_at,
+        createdAt: h.created_at
+      });
+    }
+  }
+
+  return session;
 }
 
 export function pruneExpiredHolds(session, nowMs = Date.now()) {
+  expireStaleCartsAndHoldsInStore(nowMs);
   for (const [ref, hold] of session.holds.entries()) {
     if (new Date(hold.heldUntil).getTime() <= nowMs) {
       session.holds.delete(ref);
+      releaseSeatHoldInStore({ holdReference: ref, nextStatus: 'expired' });
     }
   }
 }
@@ -207,6 +238,7 @@ export function confirmSeatsSold({ eventId, sessionId, showtime, date, seats = [
       hold.seats.forEach((s) => s && session.soldSeats.add(String(s).trim().toUpperCase()));
     }
     session.holds.delete(holdReference);
+    releaseSeatHoldInStore({ holdReference, nextStatus: 'confirmed' });
   }
 
   if (Array.isArray(seats)) {
@@ -389,24 +421,41 @@ export default async function handler(req, res) {
           }
         }
 
+        const existingHold = holdReference ? session.holds.get(holdReference) : null;
         const ref = holdReference || `HOLD-TM-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-        const heldUntil = new Date(now + 10 * 60 * 1000).toISOString();
+        const preserveDeadline = Boolean(req.body?.preserveExpiry) && existingHold && new Date(existingHold.heldUntil).getTime() > now;
+        const heldUntil = preserveDeadline
+          ? existingHold.heldUntil
+          : new Date(now + 10 * 60 * 1000).toISOString();
+        const remainingSeconds = Math.max(1, Math.floor((new Date(heldUntil).getTime() - now) / 1000));
 
         session.holds.set(ref, {
           holdReference: ref,
+          cartId: req.body?.cartId || existingHold?.cartId || null,
           eventId,
           sessionId: effectiveSessionId,
           seats: upperSeats,
           heldBy: heldBy || 'guest',
           heldUntil,
-          createdAt: new Date(now).toISOString()
+          createdAt: existingHold?.createdAt || new Date(now).toISOString()
+        });
+
+        upsertSeatHoldToStore({
+          cartId: req.body?.cartId || existingHold?.cartId || null,
+          holdReference: ref,
+          eventId,
+          eventKey: normalizeEventId(eventId),
+          sessionId: effectiveSessionId,
+          seats: upperSeats,
+          heldBy: heldBy || 'guest',
+          expiresAt: heldUntil
         });
 
         return res.status(200).json({
           success: true,
           holdReference: ref,
           heldUntil,
-          remainingSeconds: 600,
+          remainingSeconds,
           seats: upperSeats,
           serverTime: now
         });
@@ -416,6 +465,9 @@ export default async function handler(req, res) {
       if (action === 'release_hold') {
         if (holdReference && session.holds.has(holdReference)) {
           session.holds.delete(holdReference);
+        }
+        if (holdReference) {
+          releaseSeatHoldInStore({ holdReference, nextStatus: 'released' });
         }
         return res.status(200).json({ success: true, released: holdReference });
       }

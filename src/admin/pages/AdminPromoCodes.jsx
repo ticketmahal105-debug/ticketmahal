@@ -1,8 +1,11 @@
 import { useState, useEffect } from 'react';
 import { Plus, Search, Tag, Edit, Trash2, CheckCircle2, XCircle, AlertCircle, Calendar, DollarSign, Percent } from 'lucide-react';
+import { getAdminEvents } from '../../services/eventsService';
+import { formatAed } from '../../utils/pricingUtils';
 
 const AdminPromoCodes = () => {
   const [promos, setPromos] = useState([]);
+  const [eventsList, setEventsList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
@@ -20,6 +23,7 @@ const AdminPromoCodes = () => {
     max_discount: 60,
     usage_limit: 100,
     per_customer_limit: 1,
+    event_id: '',
     valid_from: new Date().toISOString().split('T')[0],
     valid_until: '2026-12-31',
     status: 'active'
@@ -27,6 +31,9 @@ const AdminPromoCodes = () => {
 
   useEffect(() => {
     fetchPromoCodes();
+    getAdminEvents().then(({ data }) => {
+      if (Array.isArray(data)) setEventsList(data);
+    }).catch(() => {});
   }, []);
 
   const fetchPromoCodes = async () => {
@@ -58,6 +65,7 @@ const AdminPromoCodes = () => {
       max_discount: 60,
       usage_limit: 100,
       per_customer_limit: 1,
+      event_id: '',
       valid_from: new Date().toISOString().split('T')[0],
       valid_until: '2026-12-31',
       status: 'active'
@@ -77,6 +85,7 @@ const AdminPromoCodes = () => {
       max_discount: promo.max_discount || '',
       usage_limit: promo.usage_limit || '',
       per_customer_limit: promo.per_customer_limit || 1,
+      event_id: promo.event_id || (Array.isArray(promo.applicable_events) ? promo.applicable_events[0] : '') || '',
       valid_from: promo.valid_from || '',
       valid_until: promo.valid_until || '',
       status: promo.status || 'active'
@@ -234,13 +243,16 @@ const AdminPromoCodes = () => {
                       <div>Until: {promo.valid_until || 'No Expiry'}</div>
                     </td>
                     <td className="px-6 py-4 text-sm text-ticket-charcoal text-center whitespace-nowrap align-middle">
-                      <div className="font-semibold font-mono">{promo.uses_count || 0} Uses</div>
+                      <div className="font-semibold font-mono">{promo.live_uses_count ?? promo.uses_count ?? 0} Live / {promo.demo_uses_count ?? 0} Demo</div>
                       <span className="text-xs text-ticket-charcoal/50">
-                        {promo.remaining_uses !== undefined ? `${promo.remaining_uses} remaining` : 'Unlimited'}
+                        {promo.remaining_uses !== undefined ? `${promo.remaining_uses} live remaining` : 'Unlimited'}
                       </span>
                     </td>
                     <td className="px-6 py-4 text-sm font-bold text-ticket-charcoal font-mono text-right whitespace-nowrap align-middle">
-                      AED {Number(promo.revenue_affected || 0).toLocaleString()}
+                      <div>{formatAed(promo.total_discount_aed || 0)} disc.</div>
+                      <span className="text-[11px] font-normal text-ticket-charcoal/55 block">
+                        Rev: {formatAed(promo.revenue_affected || 0)}
+                      </span>
                     </td>
                     <td className="px-6 py-4 text-xs font-semibold text-center whitespace-nowrap align-middle">
                       <span className={`inline-flex items-center justify-center px-3 py-1 rounded-full border whitespace-nowrap shadow-2xs ${
@@ -419,6 +431,20 @@ const AdminPromoCodes = () => {
                     className="w-full px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/80 rounded-xl text-sm focus:border-ticket-gold outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-ticket-charcoal block mb-1">Eligible Event (Optional — All Events if blank)</label>
+                <select
+                  value={formData.event_id}
+                  onChange={(e) => setFormData({ ...formData, event_id: e.target.value })}
+                  className="w-full px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/80 rounded-xl text-sm focus:border-ticket-gold outline-none"
+                >
+                  <option value="">All Published Events</option>
+                  {eventsList.map((ev) => (
+                    <option key={ev.id} value={ev.id}>{ev.event_name || ev.title}</option>
+                  ))}
+                </select>
               </div>
 
               <div className="flex justify-end gap-3 pt-4 border-t border-ticket-beige/60">

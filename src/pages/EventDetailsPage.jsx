@@ -724,7 +724,7 @@ export default function EventDetailsPage() {
                   <button
                     type="button"
                     disabled={isDisabledBooking}
-                    onClick={() => setTicketQuantity(Math.min(8, ticketQuantity + 1))}
+                    onClick={() => setTicketQuantity(Math.min(availability.maxTicketsPerBooking || 8, availability.totalRemaining > 0 ? availability.totalRemaining : (availability.maxTicketsPerBooking || 8), ticketQuantity + 1))}
                     className="w-10 h-10 rounded-lg bg-ticket-white text-ticket-charcoal font-bold text-lg hover:bg-ticket-beige/50 disabled:opacity-40 transition-colors flex items-center justify-center shadow-sm"
                   >
                     +
@@ -739,11 +739,11 @@ export default function EventDetailsPage() {
                 </span>
                 <div className={isRtl ? 'text-left' : 'text-right'}>
                   <span className="font-playfair text-xl font-bold text-ticket-burgundy block">
-                    {availability.isSoldOut ? 'SOLD OUT' : formatPrice(effectiveStartingPrice * ticketQuantity)}
+                    {availability.isSoldOut ? 'SOLD OUT' : formatPrice(effectiveStartingPrice * ticketQuantity, { decimals: 2 })}
                   </span>
                   {isConverted && !availability.isSoldOut && (
                     <span className="text-[11px] font-mono text-ticket-charcoal/50">
-                      (AED {effectiveStartingPrice * ticketQuantity})
+                      (AED {(effectiveStartingPrice * ticketQuantity).toFixed(2)})
                     </span>
                   )}
                 </div>

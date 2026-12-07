@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { exportTicketMahalFullReport } from '../../utils/excelReportGenerator';
 import { formatGstDate, formatGstTime, formatGstDateTime } from '../../utils/dateUtils';
+import { formatAed } from '../../utils/pricingUtils';
 
 const AdminReports = () => {
   const [dateRange, setDateRange] = useState('30days'); // 'today' | '7days' | '30days' | 'all'
@@ -138,8 +139,28 @@ const AdminReports = () => {
     b.payment_mode === 'demo'
   );
 
-  const realRevenue = realBookings.reduce((sum, b) => sum + Number(b.total_amount || 0), 0);
-  const demoRevenue = demoBookings.reduce((sum, b) => sum + Number(b.total_amount || 0), 0);
+  const sumBookingsFinancials = (list) => list.reduce(
+    (acc, b) => {
+      const subtotal = Number(b.subtotal ?? b.total_amount ?? 0);
+      const discount = Number(b.discount_amount ?? 0);
+      const fee = Number(b.service_fee ?? 0);
+      const vat = b.vat !== undefined && b.vat !== null ? Number(b.vat) : 0;
+      const total = Number(b.total_amount ?? 0);
+      acc.grossSales += subtotal;
+      acc.discounts += discount;
+      acc.serviceFees += fee;
+      acc.vatCollected += vat;
+      acc.totalCharged += total;
+      acc.netSales += Math.max(0, total - vat);
+      return acc;
+    },
+    { grossSales: 0, discounts: 0, serviceFees: 0, vatCollected: 0, netSales: 0, totalCharged: 0 }
+  );
+
+  const realStats = sumBookingsFinancials(realBookings);
+  const demoStats = sumBookingsFinancials(demoBookings);
+  const realRevenue = realStats.totalCharged;
+  const demoRevenue = demoStats.totalCharged;
   const totalTicketsSold = filteredBookings.reduce((sum, b) => sum + Number(b.quantity || b.ticket_quantity || 1), 0);
 
   // Tickets check-in status
@@ -231,38 +252,39 @@ const AdminReports = () => {
             <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">N-Genius / Live</span>
           </div>
           <div className="font-playfair text-3xl font-extrabold text-emerald-800">
-            AED {realRevenue.toLocaleString()}
+            {formatAed(realRevenue)}
           </div>
           <div className="text-[11px] text-ticket-charcoal/50 mt-2">
-            {realBookings.length} genuine financial transactions
+            {realBookings.length} genuine financial transactions (Net Sales: {formatAed(realStats.netSales)} · VAT: {formatAed(realStats.vatCollected)})
           </div>
         </div>
 
         {/* Demo Revenue Card */}
         <div className="bg-[#FFFDF8] p-5 rounded-3xl border border-amber-200/80 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs text-amber-800 font-semibold mb-2">
-            <span>Demo Mode Volume</span>
+            <span>Demo Mode Volume (Excluded from Revenue)</span>
             <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Demo Mode</span>
           </div>
           <div className="font-playfair text-3xl font-extrabold text-amber-900">
-            AED {demoRevenue.toLocaleString()}
+            {formatAed(demoRevenue)}
           </div>
           <div className="text-[11px] text-amber-700/80 mt-2">
-            {demoBookings.length} simulated checkout bookings
+            {demoBookings.length} simulated bookings · Demo VAT: {formatAed(demoStats.vatCollected)}
           </div>
         </div>
 
-        {/* Total Bookings Card */}
+        {/* Gross Sales & Tax Accounting Card (Live Verified Breakdown) */}
         <div className="bg-ticket-white p-5 rounded-3xl border border-ticket-beige/60 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs text-ticket-charcoal/60 font-semibold mb-2">
-            <span>Total Bookings</span>
+            <span>Live Net Sales vs VAT</span>
             <Receipt size={16} className="text-ticket-burgundy" />
           </div>
-          <div className="font-playfair text-3xl font-extrabold text-ticket-charcoal">
-            {filteredBookings.length}
+          <div className="font-playfair text-2xl font-extrabold text-ticket-charcoal">
+            {formatAed(realStats.netSales)}
           </div>
-          <div className="text-[11px] text-ticket-charcoal/50 mt-2">
-            Active in chosen period
+          <div className="text-[11px] text-ticket-charcoal/55 mt-2 space-y-0.5">
+            <div>Gross: {formatAed(realStats.grossSales)} · Disc: -{formatAed(realStats.discounts)}</div>
+            <div>Fees: {formatAed(realStats.serviceFees)} · VAT Collected: {formatAed(realStats.vatCollected)}</div>
           </div>
         </div>
 
@@ -276,7 +298,7 @@ const AdminReports = () => {
             {totalTicketsSold}
           </div>
           <div className="text-[11px] text-ticket-charcoal/50 mt-2">
-            {checkedInCount} checked-in at door
+            {checkedInCount} checked-in at door · {filteredBookings.length} total bookings
           </div>
         </div>
       </div>

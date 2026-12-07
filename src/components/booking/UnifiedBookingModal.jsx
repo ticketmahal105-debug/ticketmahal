@@ -22,7 +22,7 @@ import { saveLocalTickets } from '../../services/ticketsService';
 import { saveLocalBookings } from '../../services/bookingsService';
 import { downloadTicketPdf } from '../../utils/ticketPdfGenerator';
 import { CONTACT_CONFIG } from '../../config/contactConfig';
-import { buildSeatRowsForEvent, calculateOrderTotals, toFils } from '../../utils/pricingUtils';
+import { buildSeatRowsForEvent, calculateOrderTotals, formatAed, toFils } from '../../utils/pricingUtils';
 import { evaluateEventAvailability } from '../../utils/availabilityUtils';
 import { formatGstDate, formatGstTime } from '../../utils/dateUtils';
 
@@ -272,6 +272,8 @@ export default function UnifiedBookingModal({
     vatInclusive: Boolean(movie.vat_inclusive),
     vatRate: Number(movie.vat_rate ?? 0.05),
     serviceFeeFils: toFils(movie.service_fee ?? 0),
+    serviceFeeType: movie.service_fee_type || 'fixed_per_booking',
+    serviceFeeVatInclusive: Boolean(movie.service_fee_vat_inclusive),
   });
 
   const appliedPromo = isActiveCartForThisEvent ? cart.appliedPromo : null;
@@ -280,6 +282,11 @@ export default function UnifiedBookingModal({
   const vat = (step === 'ORDER_SUMMARY' && isActiveCartForThisEvent) ? cart.pricing.vatAed : localOrderTotals.vatAed;
   const serviceFee = (step === 'ORDER_SUMMARY' && isActiveCartForThisEvent) ? cart.pricing.feeAed : localOrderTotals.feeAed;
   const totalAmount = (step === 'ORDER_SUMMARY' && isActiveCartForThisEvent) ? cart.pricing.totalAed : localOrderTotals.totalAed;
+  const taxableAmount = (step === 'ORDER_SUMMARY' && isActiveCartForThisEvent)
+    ? (cart.pricing?.taxableAed ?? (cart.pricing?.vatInclusive ? Math.max(0, totalAmount - vat) : Math.max(0, subtotal - promoDiscount + serviceFee)))
+    : localOrderTotals.taxableAed;
+  const vatInclusive = (step === 'ORDER_SUMMARY' && isActiveCartForThisEvent) ? Boolean(cart.pricing?.vatInclusive) : localOrderTotals.vatInclusive;
+  const vatRatePct = Math.round(Number((isActiveCartForThisEvent ? cart.pricing?.vatRate : localOrderTotals.vatRate) ?? 0.05) * 100);
   const totalGaCount = Object.values(gaQuantities).reduce((sum, q) => sum + (Number(q) || 0), 0);
 
   const handleApplyPromo = async () => {
@@ -317,8 +324,9 @@ export default function UnifiedBookingModal({
       if (prev.includes(seatId)) {
         return prev.filter((s) => s !== seatId);
       }
-      if (prev.length >= 8) {
-        setSeatConflictError('Maximum 8 seats per reservation transaction.');
+      const maxPerBooking = availability.maxTicketsPerBooking || 8;
+      if (prev.length >= maxPerBooking) {
+        setSeatConflictError(`Maximum ${maxPerBooking} seats per reservation transaction.`);
         return prev;
       }
       return [...prev, seatId].sort();
@@ -750,7 +758,8 @@ export default function UnifiedBookingModal({
               <div className="space-y-3 max-w-xl mx-auto pb-4">
                 {availability.categories.map((cat) => {
                   const qty = Number(gaQuantities[cat.id] || 0);
-                  const maxForCat = Math.min(8 - (totalGaCount - qty), cat.remainingAvailable);
+                  const maxPerBooking = availability.maxTicketsPerBooking || 8;
+                  const maxForCat = Math.min(maxPerBooking - (totalGaCount - qty), cat.remainingAvailable);
                   return (
                     <div
                       key={cat.id}
@@ -1324,7 +1333,7 @@ export default function UnifiedBookingModal({
                               <span className="px-1 font-mono font-bold text-[11px]">{item.quantity}</span>
                               <button
                                 type="button"
-                                disabled={cartMutating || cart.totalQuantity >= 8}
+                                disabled={cartMutating || cart.totalQuantity >= (availability.maxTicketsPerBooking || 8)}
                                 onClick={() => updateGaQuantity({ ticketTypeId: item.ticketTypeId, delta: 1 })}
                                 className="p-0.5 hover:text-[#7A1F2B] cursor-pointer"
                               >
@@ -1419,7 +1428,7 @@ export default function UnifiedBookingModal({
                   </div>
                   {appliedPromo && (
                     <p className="text-[11px] text-emerald-600 font-semibold mt-1">
-                      ✓ {isRtl ? 'تم تطبيق رمز الخصم بنجاح' : 'Promo code applied successfully:'} <strong>{appliedPromo}</strong>
+                      ✓ {isRtl ? 'تم تطبيق رمز الخصم بنجاح' : 'Promo code applied successfully.'} (<strong>{appliedPromo}</strong>)
                     </p>
                   )}
                   {promoError && (
@@ -1433,47 +1442,53 @@ export default function UnifiedBookingModal({
                   <div className="flex justify-between text-neutral-600">
                     <span>{t('booking.ticketSubtotal')}:</span>
                     <span className="font-mono">
-                      {formatPrice(subtotal)}
-                      {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">(AED {subtotal})</span>}
+                      {formatPrice(subtotal, { decimals: 2 })}
+                      {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">({formatAed(subtotal)})</span>}
                     </span>
                   </div>
                   {promoDiscount > 0 && (
                     <div className="flex justify-between text-emerald-600 font-semibold">
                       <span>{t('booking.discount')} ({appliedPromo}):</span>
                       <span className="font-mono">
-                        -{formatPrice(promoDiscount)}
-                        {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">(-AED {promoDiscount.toFixed(2)})</span>}
+                        -{formatPrice(promoDiscount, { decimals: 2 })}
+                        {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">(-{formatAed(promoDiscount)})</span>}
                       </span>
                     </div>
                   )}
                   <div className="flex justify-between text-neutral-600">
-                    <span>
-                      {orderTotals.vatInclusive ? `${t('booking.vat')} (Included):` : `${t('booking.vat')}:`}
-                    </span>
-                    <span className="font-mono">
-                      {formatPrice(vat)}
-                      {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">(AED {vat})</span>}
+                    <span>{t('booking.bookingFee')}:</span>
+                    <span className="font-mono font-semibold text-neutral-800">
+                      {formatPrice(serviceFee, { decimals: 2 })}
+                      {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">({formatAed(serviceFee)})</span>}
                     </span>
                   </div>
                   <div className="flex justify-between text-neutral-600">
-                    <span>{t('booking.bookingFee')}:</span>
-                    {serviceFee > 0 ? (
-                      <span className="font-mono font-semibold text-neutral-800">
-                        {formatPrice(serviceFee)}
-                      </span>
-                    ) : (
-                      <span className="text-emerald-700 font-bold">{t('booking.freeFee')}</span>
-                    )}
+                    <span>{isRtl ? 'المبلغ الخاضع للضريبة' : 'Taxable Amount'}:</span>
+                    <span className="font-mono">
+                      {formatPrice(taxableAmount, { decimals: 2 })}
+                      {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">({formatAed(taxableAmount)})</span>}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-neutral-600">
+                    <span>
+                      {vatInclusive
+                        ? `${isRtl ? `ضريبة القيمة المضافة (${vatRatePct}% متضمنة)` : `VAT (${vatRatePct}% Included)`}:`
+                        : `${isRtl ? `ضريبة القيمة المضافة (${vatRatePct}%)` : `VAT (${vatRatePct}%)`}:`}
+                    </span>
+                    <span className="font-mono">
+                      {formatPrice(vat, { decimals: 2 })}
+                      {isConverted && <span className="text-[11px] text-neutral-400 font-sans ml-1 mr-1">({formatAed(vat)})</span>}
+                    </span>
                   </div>
                   <div className="flex justify-between text-base font-bold text-[#292725] pt-2 border-t border-[#EDE3D5]">
                     <span>{isConverted ? t('booking.indicativeTotal') : t('booking.total')}:</span>
                     <div className="text-right">
                       <span className="text-[#7A1F2B] font-mono text-lg block">
-                        {formatPrice(totalAmount)}
+                        {formatPrice(totalAmount, { decimals: 2 })}
                       </span>
                       {isConverted && (
                         <span className="text-xs font-mono text-neutral-500 font-normal">
-                          Authoritative: AED {totalAmount}
+                          Authoritative: {formatAed(totalAmount)}
                         </span>
                       )}
                     </div>
@@ -1504,7 +1519,7 @@ export default function UnifiedBookingModal({
                   <ShieldCheck size={18} />
                   {isProcessingBooking 
                     ? t('booking.confirming') 
-                    : `${t('booking.completeBooking')} (Pay AED ${totalAmount})`}
+                    : `${t('booking.completeBooking')} (Pay ${formatAed(totalAmount)})`}
                 </button>
 
                 <p className="text-[11px] text-neutral-500 text-center leading-relaxed">

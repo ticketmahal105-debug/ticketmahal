@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { recordActivityToStore } from './persistenceService.js';
+import { formatAed } from '../../src/utils/pricingUtils.js';
 
 function getSupabaseClient() {
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -156,8 +157,28 @@ export async function sendOwnerBookingNotification({ booking, tickets, event, se
             <td style="padding: 8px 0;">${booking.quantity} Ticket(s)</td>
           </tr>
           <tr>
-            <td style="padding: 8px 0; color: #8F877C;">Total Amount:</td>
-            <td style="padding: 8px 0; font-weight: bold; color: #10B981; font-size: 16px;">AED ${booking.total_amount}</td>
+            <td style="padding: 8px 0; color: #8F877C;">Ticket Subtotal:</td>
+            <td style="padding: 8px 0;">${formatAed(booking.subtotal ?? booking.total_amount)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #8F877C;">Discount${booking.promo_code ? ` (${booking.promo_code})` : ''}:</td>
+            <td style="padding: 8px 0; color: ${Number(booking.discount_amount) > 0 ? '#047857' : '#292725'};">${Number(booking.discount_amount) > 0 ? `-${formatAed(booking.discount_amount)}` : formatAed(0)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #8F877C;">Service Fee:</td>
+            <td style="padding: 8px 0;">${formatAed(booking.service_fee || 0)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #8F877C;">Taxable Amount:</td>
+            <td style="padding: 8px 0;">${formatAed(booking.taxable_amount ?? booking.subtotal ?? booking.total_amount)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #8F877C;">${booking.vat_inclusive ? `VAT (${((Number(booking.vat_rate ?? 0.05)) * 100).toFixed(0)}% Included):` : `VAT (${((Number(booking.vat_rate ?? 0.05)) * 100).toFixed(0)}%):`}</td>
+            <td style="padding: 8px 0;">${formatAed(booking.vat || 0)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #8F877C;">Total Amount (${booking.currency || 'AED'}):</td>
+            <td style="padding: 8px 0; font-weight: bold; color: #10B981; font-size: 16px;">${formatAed(booking.total_amount)}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; color: #8F877C;">Payment Mode:</td>

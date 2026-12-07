@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { formatGstDate, formatGstTime, formatGstDateTime } from './dateUtils';
+import { formatGstDate, formatGstTime, formatGstDateTime } from './dateUtils.js';
 
 /**
  * Generates and downloads the authoritative Ticket-Mahal-Full-Report.xlsx workbook
@@ -40,12 +40,25 @@ export function exportTicketMahalFullReport({
   ]);
   XLSX.utils.book_append_sheet(wb, wsCustomers, 'Customers');
 
-  // 2. BOOKINGS WORKSHEET (Strictly conforms to Requirement 16)
-  const bookingsData = (bookings || []).map(b => {
-    const total = Number(b.total_amount || b.total_price || 0);
-    const subtotal = b.subtotal !== undefined ? Number(b.subtotal) : Math.round((total / 1.05) * 100) / 100;
-    const vat = b.vat !== undefined ? Number(b.vat) : Math.round((total - subtotal) * 100) / 100;
-    const discount = b.discount_amount !== undefined ? Number(b.discount_amount) : 0;
+  // 2. BOOKINGS WORKSHEET (Authoritative two-decimal numbers & historical integrity)
+  const round2 = (val) => {
+    if (val === undefined || val === null || Number.isNaN(Number(val))) return null;
+    return Number(Number(val).toFixed(2));
+  };
+
+  const bookingsData = (bookings || []).map((b) => {
+    const total = round2(b.total_amount ?? b.total_price ?? 0);
+    const hasStoredSubtotal = b.subtotal !== undefined && b.subtotal !== null;
+    const subtotal = hasStoredSubtotal ? round2(b.subtotal) : total;
+    const discount = round2(b.discount_amount ?? 0);
+    const serviceFee = round2(b.service_fee ?? 0);
+    const hasStoredVat = b.vat !== undefined && b.vat !== null;
+    const vat = hasStoredVat ? round2(b.vat) : 'Historical (Not Recorded)';
+    const taxable =
+      b.taxable_amount !== undefined && b.taxable_amount !== null
+        ? round2(b.taxable_amount)
+        : (hasStoredSubtotal ? round2(Math.max(0, subtotal - discount + serviceFee)) : subtotal);
+    const vatRatePct = hasStoredVat ? `${Math.round(Number(b.vat_rate ?? 0.05) * 100)}%` : '—';
     const purchaseTimestamp = b.purchased_at || b.confirmed_at || b.created_at || Date.now();
 
     return {
@@ -54,22 +67,22 @@ export function exportTicketMahalFullReport({
       'Email': b.customer_email || b.profiles?.email || '—',
       'Mobile': b.customer_phone || b.profiles?.phone || '—',
       'Event': b.events?.event_name || b.events?.title || 'Ticket Mahal Event',
-      'Event Date': b.events?.event_date || 'Upcoming',
-      'Event Time': b.showtime || b.events?.start_time || '07:30 PM',
-      'Venue': b.events?.venue_name || 'Ticket Mahal Stage',
       'Ticket Category': b.ticket_category || b.ticket_type || 'Standard',
       'Seats': b.seats || 'General Admission',
-      'Quantity': b.quantity || b.ticket_quantity || 1,
-      'Subtotal': subtotal,
-      'VAT': vat,
-      'Fees': 0,
-      'Discount': discount,
-      'Total': total,
-      'Payment Provider': b.payment_provider || 'demo',
+      'Quantity': Number(b.quantity || b.ticket_quantity || 1),
+      'Ticket Subtotal': subtotal,
+      'Promo Code': b.promo_code || '—',
+      'Discount Amount': discount,
+      'Service Fee': serviceFee,
+      'Taxable Amount': taxable,
+      'VAT Rate': vatRatePct,
+      'VAT Amount': vat,
+      'Final Total': total,
+      'Currency': b.currency || 'AED',
+      'Payment Mode': b.payment_mode || b.payment_provider || 'demo',
       'Payment Status': b.payment_status || 'demo_paid',
-      'Booking Status': b.booking_status || 'confirmed',
-      'PURCHASE DATE': formatGstDate(purchaseTimestamp),
-      'PURCHASE TIME': `${formatGstTime(purchaseTimestamp)} GST`
+      'Purchase Date': formatGstDate(purchaseTimestamp),
+      'Purchase Time': `${formatGstTime(purchaseTimestamp)} GST`
     };
   });
   const wsBookings = XLSX.utils.json_to_sheet(bookingsData.length > 0 ? bookingsData : [
@@ -153,11 +166,13 @@ export function exportTicketMahalFullReport({
   const promoData = (promoCodes || []).map(p => ({
     'Code': p.code,
     'Discount Type': p.discount_type === 'percentage' ? 'Percentage (%)' : 'Fixed (AED)',
-    'Value': p.discount_value,
+    'Value': Number(p.discount_value || 0).toFixed(2),
     'Valid From': p.valid_from || 'Always',
     'Valid Until': p.valid_until || 'No Expiry',
     'Usage Limit': p.usage_limit || 'Unlimited',
-    'Uses': p.uses_count || 0,
+    'Live Uses': p.live_uses_count ?? p.uses_count ?? 0,
+    'Demo Uses': p.demo_uses_count ?? 0,
+    'Total Discount Applied (AED)': Number(p.total_discount_aed || 0).toFixed(2),
     'Status': p.status || 'active'
   }));
   const wsPromo = XLSX.utils.json_to_sheet(promoData.length > 0 ? promoData : [

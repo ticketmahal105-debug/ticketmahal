@@ -3,8 +3,11 @@ import {
   savePromoCodeToStore, 
   deletePromoCodeFromStore,
   getAllBookingsFromStore,
+  getEventFromStore,
   recordActivityToStore 
 } from '../server/services/persistenceService.js';
+import { validatePromoCodeServer } from '../server/services/promoService.js';
+import { toFils } from '../src/utils/pricingUtils.js';
 
 export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
@@ -16,20 +19,29 @@ export default async function handler(req, res) {
       const bookings = getAllBookingsFromStore();
 
       const enriched = promoCodes.map(promo => {
-        // Find bookings that used this promo code
-        const matchingBookings = bookings.filter(b => 
-          (b.promo_code && b.promo_code.toUpperCase() === promo.code.toUpperCase()) ||
-          (b.discount_code && b.discount_code.toUpperCase() === promo.code.toUpperCase())
+        const matchingBookings = bookings.filter(b =>
+          b.booking_status !== 'cancelled' &&
+          b.booking_status !== 'refunded' &&
+          ((b.promo_code && b.promo_code.toUpperCase() === promo.code.toUpperCase()) ||
+          (b.discount_code && b.discount_code.toUpperCase() === promo.code.toUpperCase()))
         );
 
-        const realUses = Math.max(promo.uses_count || 0, matchingBookings.length);
-        const revenueAffected = matchingBookings.reduce((sum, b) => sum + Number(b.total_amount || 0), 0);
-        const remainingUses = promo.usage_limit ? Math.max(0, promo.usage_limit - realUses) : 'Unlimited';
+        const liveBookings = matchingBookings.filter(b => b.payment_status !== 'demo_paid' && b.payment_provider !== 'demo' && b.payment_mode !== 'demo');
+        const demoBookings = matchingBookings.filter(b => b.payment_status === 'demo_paid' || b.payment_provider === 'demo' || b.payment_mode === 'demo');
+
+        const liveUses = Math.max(Number(promo.live_uses_count || 0), liveBookings.length);
+        const demoUses = Math.max(Number(promo.demo_uses_count || 0), demoBookings.length);
+        const totalDiscountsAed = matchingBookings.reduce((sum, b) => sum + Number(b.discount_amount || 0), 0);
+        const revenueAffected = liveBookings.reduce((sum, b) => sum + Number(b.total_amount || 0), 0);
+        const remainingUses = promo.usage_limit ? Math.max(0, promo.usage_limit - liveUses) : 'Unlimited';
 
         return {
           ...promo,
-          uses_count: realUses,
-          revenue_affected: revenueAffected,
+          uses_count: liveUses,
+          live_uses_count: liveUses,
+          demo_uses_count: demoUses,
+          total_discount_aed: Math.round(Math.max(Number(promo.total_discount_aed || 0), totalDiscountsAed) * 100) / 100,
+          revenue_affected: Math.round(revenueAffected * 100) / 100,
           remaining_uses: remainingUses
         };
       });
@@ -42,81 +54,34 @@ export default async function handler(req, res) {
       const { action, id, status, promo } = req.body || {};
 
       if (action === 'validate') {
-        const { code, orderAmount, eventId, customerEmail } = req.body || {};
-        if (!code) {
-          return res.status(400).json({ success: false, valid: false, error: 'Promo code is required' });
-        }
+        const { code, orderAmount, eventId, customerEmail, isDemo = false } = req.body || {};
+        const eventRecord = eventId ? getEventFromStore(eventId) : null;
+        const validation = validatePromoCodeServer({
+          code,
+          subtotalFils: toFils(orderAmount),
+          eventRecord,
+          customerEmail,
+          isDemo: Boolean(isDemo)
+        });
 
-        const cleanCode = code.trim().toUpperCase();
-        const promos = getAllPromoCodesFromStore();
-        const promo = promos.find(p => (p.code || '').trim().toUpperCase() === cleanCode);
-
-        if (!promo) {
-          return res.status(200).json({ success: false, valid: false, error: 'Invalid or unrecognized promo code' });
-        }
-
-        if (promo.status && promo.status !== 'active') {
-          return res.status(200).json({ success: false, valid: false, error: 'This promo code is no longer active' });
-        }
-
-        const now = new Date();
-        if (promo.valid_from && new Date(promo.valid_from) > now) {
-          return res.status(200).json({ success: false, valid: false, error: 'This promo code is not active yet' });
-        }
-        if (promo.valid_until && new Date(promo.valid_until) < now) {
-          return res.status(200).json({ success: false, valid: false, error: 'This promo code has expired' });
-        }
-
-        const numericOrder = Number(orderAmount) || 0;
-        if (promo.min_order_amount && numericOrder < Number(promo.min_order_amount)) {
-          return res.status(200).json({ 
-            success: false, 
-            valid: false, 
-            error: `Minimum order amount of AED ${promo.min_order_amount} required` 
+        if (!validation.valid) {
+          return res.status(200).json({
+            success: false,
+            valid: false,
+            code: validation.code,
+            error: validation.error
           });
-        }
-
-        const bookings = getAllBookingsFromStore();
-        const matchingBookings = bookings.filter(b => 
-          (b.promo_code && b.promo_code.toUpperCase() === cleanCode) ||
-          (b.discount_code && b.discount_code.toUpperCase() === cleanCode)
-        );
-
-        if (promo.usage_limit && matchingBookings.length >= Number(promo.usage_limit)) {
-          return res.status(200).json({ success: false, valid: false, error: 'This promo code has reached its usage limit' });
-        }
-
-        if (customerEmail && promo.per_customer_limit) {
-          const customerUses = matchingBookings.filter(b => 
-            (b.customer_email || '').toLowerCase() === customerEmail.toLowerCase()
-          ).length;
-          if (customerUses >= Number(promo.per_customer_limit)) {
-            return res.status(200).json({ 
-              success: false, 
-              valid: false, 
-              error: 'You have already reached the maximum usage for this code' 
-            });
-          }
-        }
-
-        let discountAmount = 0;
-        if (promo.discount_type === 'percentage') {
-          discountAmount = (numericOrder * (Number(promo.discount_value) || 0)) / 100;
-          if (promo.max_discount && discountAmount > Number(promo.max_discount)) {
-            discountAmount = Number(promo.max_discount);
-          }
-        } else {
-          discountAmount = Math.min(Number(promo.discount_value) || 0, numericOrder);
         }
 
         return res.status(200).json({
           success: true,
           valid: true,
-          code: promo.code,
-          discount_amount: Math.round(discountAmount * 100) / 100,
-          discount_type: promo.discount_type,
-          discount_value: promo.discount_value,
-          message: `Promo code "${promo.code}" applied!`
+          code: validation.appliedCode,
+          discount_amount: validation.discountAed,
+          discount_fils: validation.discountFils,
+          discount_type: validation.discountType,
+          discount_value: validation.discountValue,
+          message: validation.message
         });
       }
 
@@ -162,7 +127,11 @@ export default async function handler(req, res) {
         min_order_amount: Number(promoData.min_order_amount) || 0,
         max_discount: promoData.max_discount ? Number(promoData.max_discount) : null,
         usage_limit: promoData.usage_limit ? Number(promoData.usage_limit) : null,
-        per_customer_limit: promoData.per_customer_limit ? Number(promoData.per_customer_limit) : 1
+        per_customer_limit: promoData.per_customer_limit ? Number(promoData.per_customer_limit) : 1,
+        event_id: promoData.event_id || null,
+        applicable_events: Array.isArray(promoData.applicable_events)
+          ? promoData.applicable_events.filter(Boolean)
+          : (promoData.event_id ? [promoData.event_id] : [])
       });
 
       recordActivityToStore({

@@ -44,6 +44,10 @@ const AdminEventForm = () => {
     terms_and_conditions: '',
     vat_inclusive: false,
     service_fee: 0,
+    service_fee_type: 'fixed_per_booking',
+    seating_mode: 'assigned',
+    max_tickets_per_booking: 8,
+    max_tickets_per_customer: '',
     event_image: '',
     status: 'draft',
     featured: false,
@@ -95,6 +99,10 @@ const AdminEventForm = () => {
         terms_and_conditions: data.terms_and_conditions || '',
         vat_inclusive: Boolean(data.vat_inclusive),
         service_fee: Number(data.service_fee || 0),
+        service_fee_type: data.service_fee_type || 'fixed_per_booking',
+        seating_mode: data.seating_mode || 'assigned',
+        max_tickets_per_booking: Number(data.max_tickets_per_booking || 8),
+        max_tickets_per_customer: data.max_tickets_per_customer || '',
         event_image: data.event_image || '',
         status: data.status || 'draft',
         featured: data.featured || false,
@@ -602,8 +610,8 @@ const AdminEventForm = () => {
                 className="px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none"
               />
             </div>
-            <div className="grid grid-cols-2 gap-4 items-center pt-1">
-              <label className="flex items-center gap-2.5 text-sm font-medium text-ticket-charcoal cursor-pointer">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start pt-1">
+              <label className="flex items-center gap-2.5 text-sm font-medium text-ticket-charcoal cursor-pointer pt-2">
                 <input
                   type="checkbox"
                   name="vat_inclusive"
@@ -614,14 +622,73 @@ const AdminEventForm = () => {
                 <span>Prices already include 5% UAE VAT</span>
               </label>
 
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Service Fee Type</label>
+                  <select
+                    name="service_fee_type"
+                    value={eventData.service_fee_type}
+                    onChange={handleInputChange}
+                    className="px-3 py-2 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-xs font-semibold outline-none"
+                  >
+                    <option value="fixed_per_booking">Fixed / Booking</option>
+                    <option value="fixed_per_ticket">Fixed / Ticket</option>
+                    <option value="percentage">Percentage (%)</option>
+                    <option value="none">No Service Fee</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">
+                    {eventData.service_fee_type === 'percentage' ? 'Fee Rate (%)' : 'Service Fee (AED)'}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={0}
+                    name="service_fee"
+                    disabled={eventData.service_fee_type === 'none'}
+                    value={eventData.service_fee}
+                    onChange={handleInputChange}
+                    className="px-3 py-2 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-sm outline-none disabled:opacity-50"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-ticket-beige/40">
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Service Fee (AED)</label>
+                <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Seating Mode</label>
+                <select
+                  name="seating_mode"
+                  value={eventData.seating_mode}
+                  onChange={handleInputChange}
+                  className="px-3 py-2 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-xs font-semibold outline-none"
+                >
+                  <option value="assigned">Assigned Seat Map</option>
+                  <option value="general_admission">General Admission</option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Max Tickets / Booking</label>
                 <input
                   type="number"
-                  step="0.5"
-                  min={0}
-                  name="service_fee"
-                  value={eventData.service_fee}
+                  min={1}
+                  max={50}
+                  name="max_tickets_per_booking"
+                  value={eventData.max_tickets_per_booking}
+                  onChange={handleInputChange}
+                  className="px-3 py-2 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-sm outline-none"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Max Tickets / Customer</label>
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="Unlimited"
+                  name="max_tickets_per_customer"
+                  value={eventData.max_tickets_per_customer}
                   onChange={handleInputChange}
                   className="px-3 py-2 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-sm outline-none"
                 />

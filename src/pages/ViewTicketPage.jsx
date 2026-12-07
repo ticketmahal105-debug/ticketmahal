@@ -7,7 +7,8 @@ import { QRCodeSVG } from 'qrcode.react';
 import { downloadTicketPdf } from '../utils/ticketPdfGenerator';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
-import { formatGstDate, formatGstTime } from '../utils/dateUtils';
+import { formatGstDate, formatGstTime, formatGstDateTime } from '../utils/dateUtils';
+import { formatAed } from '../utils/pricingUtils';
 
 /**
  * ViewTicketPage: Premium full digital E-Ticket view inspired directly by the reference format.
@@ -106,9 +107,21 @@ export default function ViewTicketPage() {
                 customer_name,
                 customer_email,
                 customer_phone,
+                subtotal,
+                discount_amount,
+                promo_code,
+                service_fee,
+                taxable_amount,
+                vat,
+                vat_rate,
+                vat_inclusive,
                 total_amount,
+                currency,
                 payment_mode,
+                payment_provider,
                 payment_status,
+                purchased_at,
+                confirmed_at,
                 showtime,
                 created_at
               )
@@ -355,9 +368,9 @@ export default function ViewTicketPage() {
                   </div>
 
                   <div>
-                    <span className="text-[10px] uppercase font-semibold text-[#8F877C] block">Price</span>
-                    <span className="font-bold text-[#1C1C1C]">
-                      AED {currentTicket.price || booking?.total_amount || 0}
+                    <span className="text-[10px] uppercase font-semibold text-[#8F877C] block">Seat Price</span>
+                    <span className="font-bold text-[#1C1C1C] font-mono">
+                      {formatAed(currentTicket.price ?? booking?.total_amount ?? 0)}
                     </span>
                   </div>
                 </div>
@@ -497,6 +510,72 @@ export default function ViewTicketPage() {
                 </div>
               </div>
 
+            </div>
+
+            {/* BOOKING RECEIPT & TAX BREAKDOWN (Preserves approved ticket above, adds tax transparency) */}
+            <div className="mt-5 pt-4 border-t border-[#F0EBE1]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h4 className="font-playfair text-sm font-bold text-[#7A1F2B] uppercase tracking-wider">
+                  Booking Receipt & Tax Summary ({booking?.currency || 'AED'})
+                </h4>
+                <span className="text-[11px] font-mono text-[#8F877C]">
+                  Purchased: {formatGstDateTime(booking?.purchased_at || booking?.confirmed_at || booking?.created_at || currentTicket.created_at)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 text-xs bg-[#FAF7F2] border border-[#EDE3D5] rounded-xl p-3">
+                <div>
+                  <span className="text-[10px] uppercase text-[#8F877C] font-semibold block">Subtotal</span>
+                  <span className="font-mono font-bold text-[#1C1C1C]">
+                    {formatAed(booking?.subtotal ?? booking?.total_amount ?? currentTicket.price ?? 0)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-[#8F877C] font-semibold block">
+                    Discount{booking?.promo_code ? ` (${booking.promo_code})` : ''}
+                  </span>
+                  <span className="font-mono font-bold text-emerald-700">
+                    {Number(booking?.discount_amount || 0) > 0 ? `-${formatAed(booking.discount_amount)}` : formatAed(0)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-[#8F877C] font-semibold block">Service Fee</span>
+                  <span className="font-mono font-bold text-[#1C1C1C]">
+                    {formatAed(booking?.service_fee ?? 0)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-[#8F877C] font-semibold block">Taxable</span>
+                  <span className="font-mono font-bold text-[#1C1C1C]">
+                    {booking?.taxable_amount !== undefined && booking?.taxable_amount !== null
+                      ? formatAed(booking.taxable_amount)
+                      : formatAed(booking?.subtotal ?? booking?.total_amount ?? currentTicket.price ?? 0)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-[#8F877C] font-semibold block">
+                    {booking?.vat_inclusive
+                      ? `VAT (${Math.round(Number(booking?.vat_rate ?? 0.05) * 100)}% Incl.)`
+                      : `VAT (${Math.round(Number(booking?.vat_rate ?? 0.05) * 100)}%)`}
+                  </span>
+                  <span className="font-mono font-bold text-[#1C1C1C]">
+                    {booking?.vat !== undefined && booking?.vat !== null
+                      ? formatAed(booking.vat)
+                      : 'Not recorded'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-[#8F877C] font-semibold block">Booking Total</span>
+                  <span className="font-mono font-extrabold text-[#7A1F2B]">
+                    {formatAed(booking?.total_amount ?? currentTicket.price ?? 0)}
+                  </span>
+                </div>
+              </div>
+              {booking?.vat_inclusive && booking?.vat !== undefined && booking?.vat !== null && (
+                <p className="text-[11px] text-[#7A1F2B] font-medium mt-2">
+                  VAT included in total: {formatAed(booking.vat)}
+                </p>
+              )}
             </div>
           </div>
 

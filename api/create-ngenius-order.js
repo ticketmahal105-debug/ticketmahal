@@ -137,13 +137,24 @@ export default async function handler(req, res) {
     }
 
     const qty = seats.length > 0 ? seats.length : Math.max(1, parseInt(ticketQuantity, 10) || 1);
+    if (qty > availability.maxTicketsPerBooking) {
+      return res.status(400).json({
+        success: false,
+        code: 'MAX_LIMIT_EXCEEDED',
+        error: `Maximum ${availability.maxTicketsPerBooking} tickets allowed per booking for this event.`
+      });
+    }
+
     const pricing = await computeAuthoritativePricing({
       eventRecord,
       seats,
       ticketQuantity: qty,
       ticketType: ticketTier || ticketType || 'Standard Admission',
       ticketTier: ticketTier || ticketType || 'Standard Admission',
-      promoCode
+      promoCode,
+      customerEmail: customerInfo?.email || null,
+      isDemo: false,
+      strictPromoCheck: Boolean(promoCode)
     });
 
     const totalAmount = pricing.totalAed;

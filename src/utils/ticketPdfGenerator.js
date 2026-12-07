@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
-import { formatGstDate, formatGstTime } from './dateUtils';
+import { formatGstDate, formatGstTime, formatGstDateTime } from './dateUtils';
+import { formatAed } from './pricingUtils';
 
 /**
  * Generates and downloads a luxury Ticket Mahal PDF Ticket Pass.
@@ -223,7 +224,10 @@ export async function downloadTicketPdf({ ticket, booking, user }) {
 
   infoY += 16;
   drawCol('DATE & TIME', `${eventDate} · ${showtime}`, col1X, infoY);
-  drawCol('PRICE', `AED ${ticket.price || booking?.total_amount || 0}`, col3X, infoY);
+  const unitPriceNum = ticket.price !== undefined && ticket.price !== null
+    ? Number(ticket.price)
+    : Number(booking?.total_amount || 0);
+  drawCol('TICKET PRICE', formatAed(unitPriceNum), col3X, infoY);
 
   // Right Side: QR Code Area
   const qrCenterX = dividerX + (rightWidth / 2);
@@ -265,9 +269,9 @@ export async function downloadTicketPdf({ ticket, booking, user }) {
   doc.text(ticketNumber, qrCenterX, qrY + 4, { align: 'center' });
 
   // 4. SECOND BORDERED INFORMATION PANEL
-  y = ticketBodyY + ticketBodyHeight + 7;
+  y = ticketBodyY + ticketBodyHeight + 6;
   const panel2Y = y;
-  const panel2Height = 65;
+  const panel2Height = 62;
   const panel2Width = contentWidth - 20;
   const panel2X = margin + 10;
 
@@ -278,7 +282,7 @@ export async function downloadTicketPdf({ ticket, booking, user }) {
 
   // Left side of panel 2: This is your E-Ticket
   const p2LeftX = panel2X + 8;
-  let p2LeftY = panel2Y + 8;
+  let p2LeftY = panel2Y + 7;
 
   doc.setFillColor(122, 31, 43);
   doc.roundedRect(p2LeftX, p2LeftY - 3, 40, 5, 1, 1, 'F');
@@ -287,25 +291,55 @@ export async function downloadTicketPdf({ ticket, booking, user }) {
   doc.setFontSize(6.5);
   doc.text('THIS IS YOUR E-TICKET', p2LeftX + 20, p2LeftY + 0.5, { align: 'center' });
 
-  p2LeftY += 8;
+  p2LeftY += 7;
   doc.setTextColor(28, 28, 28);
   doc.setFont('times', 'bold');
-  doc.setFontSize(11);
-  doc.text('Event Information', p2LeftX, p2LeftY);
+  doc.setFontSize(10.5);
+  doc.text('Event & Booking Summary', p2LeftX, p2LeftY);
 
-  p2LeftY += 6;
+  p2LeftY += 5;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
+  doc.setFontSize(7);
   doc.setTextColor(60, 60, 60);
   doc.text(`• Venue: ${venue}, ${city}`, p2LeftX, p2LeftY);
-  p2LeftY += 4.5;
+  p2LeftY += 4;
   doc.text(`• Schedule: ${eventDate} | ${showtime}`, p2LeftX, p2LeftY);
-  p2LeftY += 4.5;
+  p2LeftY += 4;
   doc.text(`• Booking Ref: #${bookingRef}`, p2LeftX, p2LeftY);
-  if (ticket.seat) {
-    p2LeftY += 4.5;
-    doc.text(`• Assigned Seat: ${ticket.seat} (${ticketType})`, p2LeftX, p2LeftY);
-  }
+  p2LeftY += 4;
+  const purchasedAtText = formatGstDateTime(booking?.purchased_at || booking?.confirmed_at || booking?.created_at || ticket.created_at);
+  doc.text(`• Purchased: ${purchasedAtText}`, p2LeftX, p2LeftY);
+
+  // Authoritative Booking Pricing & VAT Slip Breakdown
+  p2LeftY += 4.5;
+  doc.setDrawColor(235, 227, 213);
+  doc.line(p2LeftX, p2LeftY - 1, panel2X + (panel2Width * 0.47), p2LeftY - 1);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
+  doc.setTextColor(122, 31, 43);
+  doc.text('BOOKING PAYMENT & TAX SUMMARY (AED)', p2LeftX, p2LeftY + 2.5);
+  p2LeftY += 6;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.8);
+  doc.setTextColor(45, 45, 45);
+
+  const bSubtotal = booking?.subtotal !== undefined && booking?.subtotal !== null ? formatAed(booking.subtotal) : formatAed(booking?.total_amount ?? unitPriceNum);
+  const bDiscount = Number(booking?.discount_amount || 0) > 0 ? `-${formatAed(booking.discount_amount)}${booking?.promo_code ? ` (${booking.promo_code})` : ''}` : formatAed(0);
+  const bFee = formatAed(booking?.service_fee || 0);
+  const hasBvat = booking?.vat !== undefined && booking?.vat !== null;
+  const bVatPct = Math.round(Number(booking?.vat_rate ?? 0.05) * 100);
+  const bVatLine = hasBvat
+    ? (booking?.vat_inclusive ? `VAT (${bVatPct}% Incl.): ${formatAed(booking.vat)}` : `VAT (${bVatPct}%): ${formatAed(booking.vat)}`)
+    : 'VAT: Historical record (N/A)';
+  const bTotal = formatAed(booking?.total_amount ?? unitPriceNum);
+
+  doc.text(`Subtotal: ${bSubtotal}  |  Disc: ${bDiscount}`, p2LeftX, p2LeftY);
+  p2LeftY += 3.8;
+  doc.text(`Service Fee: ${bFee}  |  ${bVatLine}`, p2LeftX, p2LeftY);
+  p2LeftY += 4.2;
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(122, 31, 43);
+  doc.text(`Booking Total Paid (${booking?.currency || 'AED'}): ${bTotal}`, p2LeftX, p2LeftY);
 
   // Right side of panel 2: Important Information
   const p2DividerX = panel2X + (panel2Width * 0.5);
@@ -341,7 +375,7 @@ export async function downloadTicketPdf({ ticket, booking, user }) {
   doc.text('View Ticket Mahal Terms & Conditions → ticketmahal.com/terms', p2RightX, p2RightY);
 
   // 5. MINIMAL TICKET MAHAL FOOTER
-  y = cardY + cardHeight - 12;
+  y = cardY + cardHeight - 9;
   doc.setTextColor(122, 31, 43);
   doc.setFont('times', 'bold');
   doc.setFontSize(11);

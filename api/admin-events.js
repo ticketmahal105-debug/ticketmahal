@@ -131,11 +131,17 @@ export default async function handler(req, res) {
 
       const bookings = getAllBookingsFromStore();
       const tickets = getAllTicketsFromStore();
-      const { getAllVenuesFromStore } = await import('../server/services/persistenceService.js');
+      const { getAllVenuesFromStore, getActiveSeatHoldsFromStore } = await import('../server/services/persistenceService.js');
       const liveVenues = getAllVenuesFromStore();
+      const activeHolds = getActiveSeatHoldsFromStore();
 
       const merged = Array.from(eventsMap.values()).map((ev) => {
-        const availability = evaluateEventAvailability(ev, { bookings, tickets });
+        const eventKey = String(ev.id || ev.slug || '').toLowerCase().replace(/^movie-/, '').replace(/[^a-z0-9]/g, '');
+        const matchingHolds = activeHolds.filter((h) => h.eventKey === eventKey);
+        const heldSeatsSet = new Set();
+        matchingHolds.forEach((h) => (h.seats || []).forEach((s) => heldSeatsSet.add(s)));
+
+        const availability = evaluateEventAvailability(ev, { bookings, tickets, activeHeldSeats: heldSeatsSet });
         const resolvedVenue = resolveVenueDetails(ev, liveVenues);
         const missingVenueLocation = !(
           (Number.isFinite(Number(resolvedVenue?.latitude)) && Number.isFinite(Number(resolvedVenue?.longitude))) ||
@@ -149,6 +155,15 @@ export default async function handler(req, res) {
           is_sold_out: availability.isSoldOut,
           requires_schedule_confirmation: availability.requiresScheduleConfirmation,
           missing_venue_location: missingVenueLocation,
+          max_tickets_per_booking: availability.maxTicketsPerBooking,
+          inventory_summary: {
+            totalCapacity: availability.totalCapacity,
+            totalConfirmedSold: availability.totalConfirmedSold,
+            totalActiveHeld: availability.totalActiveHeld,
+            totalAdminBlocked: availability.totalAdminBlocked,
+            totalRemaining: availability.totalRemaining,
+            soldOutCategories: availability.categories.filter((c) => c.permanentlySoldOut).map((c) => c.name)
+          },
           ticket_types: availability.categories.length > 0 ? availability.categories : ev.ticket_types
         };
       });

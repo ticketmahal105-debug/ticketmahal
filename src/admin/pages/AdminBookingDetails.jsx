@@ -5,6 +5,7 @@ import { getAdminBookingDetails, getBookingTickets } from '../../services/bookin
 import { updateEvent } from '../../services/eventsService';
 import { supabase } from '../../lib/supabase';
 import { formatGstDateTime, formatGstFull } from '../../utils/dateUtils';
+import { formatAed } from '../../utils/pricingUtils';
 
 const AdminBookingDetails = () => {
   const { bookingNumber } = useParams();
@@ -315,22 +316,63 @@ const AdminBookingDetails = () => {
             </div>
           </div>
 
-          {/* Card: Summary */}
+          {/* Card: Complete Authoritative Pricing & Tax Breakdown */}
           <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm flex flex-col gap-4">
-            <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal mb-2 border-b border-ticket-beige/40 pb-2">
-              Pricing Breakdown
+            <h3 className="font-playfair text-lg font-semibold text-ticket-charcoal mb-1 border-b border-ticket-beige/40 pb-2">
+              Pricing & Tax Breakdown
             </h3>
-            
-            <div className="flex flex-col gap-2 text-sm text-ticket-charcoal/70">
+
+            <div className="flex flex-col gap-2 text-xs sm:text-sm text-ticket-charcoal/75">
               <div className="flex justify-between">
-                <span>Subtotal</span>
-                <span>AED {Number(booking.total_amount).toLocaleString()}</span>
+                <span>Seats / Quantity</span>
+                <span className="font-mono font-semibold text-ticket-charcoal">
+                  {booking.seats || 'General'} ({booking.quantity || tickets.length || 1})
+                </span>
               </div>
-              <div className="flex justify-between font-bold text-ticket-charcoal text-base border-t border-ticket-beige/40 pt-2 mt-2">
-                <span>Total Amount</span>
-                <span>AED {Number(booking.total_amount).toLocaleString()}</span>
+              <div className="flex justify-between">
+                <span>Ticket Subtotal</span>
+                <span className="font-mono">{formatAed(booking.subtotal ?? booking.total_amount)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Discount {booking.promo_code ? `(${booking.promo_code})` : ''}</span>
+                <span className={`font-mono ${Number(booking.discount_amount) > 0 ? 'text-emerald-700 font-semibold' : ''}`}>
+                  {Number(booking.discount_amount || 0) > 0 ? `-${formatAed(booking.discount_amount)}` : formatAed(0)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Service Fee</span>
+                <span className="font-mono">{formatAed(booking.service_fee ?? 0)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Taxable Amount</span>
+                <span className="font-mono">
+                  {booking.taxable_amount !== undefined && booking.taxable_amount !== null
+                    ? formatAed(booking.taxable_amount)
+                    : '—'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>
+                  VAT ({Math.round(Number(booking.vat_rate ?? 0.05) * 100)}%
+                  {booking.vat_inclusive ? ' Included' : ''})
+                </span>
+                <span className="font-mono">
+                  {booking.vat !== undefined && booking.vat !== null
+                    ? formatAed(booking.vat)
+                    : 'Not recorded (Historical)'}
+                </span>
+              </div>
+              <div className="flex justify-between font-bold text-ticket-charcoal text-base border-t border-ticket-beige/40 pt-2.5 mt-1">
+                <span>Final Total ({booking.currency || 'AED'})</span>
+                <span className="font-mono text-ticket-burgundy">{formatAed(booking.total_amount)}</span>
               </div>
             </div>
+
+            {(booking.vat === undefined || booking.vat === null) && (
+              <p className="text-[11px] bg-amber-50 text-amber-800 border border-amber-200 rounded-xl p-3">
+                Historical booking created without stored tax fields. Flagged for review; original total preserved without recalculation.
+              </p>
+            )}
           </div>
 
         </div>

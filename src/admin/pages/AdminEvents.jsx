@@ -157,8 +157,13 @@ const AdminEvents = () => {
               </thead>
               <tbody className="divide-y divide-beige/25">
                 {filteredEvents.map((event) => {
-                  const totalCapacity = event.ticket_types?.reduce((acc, t) => acc + t.capacity, 0) || 0;
-                  const totalSold = event.ticket_types?.reduce((acc, t) => acc + t.sold_quantity, 0) || 0;
+                  const inv = event.inventory_summary || {};
+                  const totalCapacity = inv.totalCapacity ?? (event.ticket_types?.reduce((acc, t) => acc + (t.capacity || 0), 0) || 0);
+                  const totalSold = inv.totalConfirmedSold ?? (event.ticket_types?.reduce((acc, t) => acc + (t.confirmedSold ?? t.sold_quantity ?? 0), 0) || 0);
+                  const totalBlocked = inv.totalAdminBlocked ?? (event.ticket_types?.reduce((acc, t) => acc + (t.adminBlocked ?? t.admin_blocked ?? 0), 0) || 0);
+                  const totalHeld = inv.totalActiveHeld ?? 0;
+                  const totalRemaining = inv.totalRemaining ?? Math.max(0, totalCapacity - totalSold - totalBlocked - totalHeld);
+                  const soldOutCats = inv.soldOutCategories || [];
                   
                   return (
                     <tr key={event.id} className="hover:bg-ivory/10 transition-colors">
@@ -213,14 +218,23 @@ const AdminEvents = () => {
                           <span className="text-xs text-ticket-charcoal/50 block ml-6 mt-0.5">{event.city}</span>
                         )}
                       </td>
-                      <td className="px-6 py-4 text-sm text-ticket-charcoal/80 whitespace-nowrap align-middle">
-                        <div>
-                          <span className="font-semibold text-ticket-charcoal font-mono">{totalSold}</span> / <span className="font-mono">{totalCapacity}</span> Sold
+                      <td className="px-6 py-4 text-xs text-ticket-charcoal/80 whitespace-nowrap align-middle">
+                        <div className="font-semibold text-ticket-charcoal">
+                          <span className="font-mono">{totalSold}</span> / <span className="font-mono">{totalCapacity}</span> Sold
+                          <span className="text-emerald-700 font-mono ml-2">({totalRemaining} left)</span>
                         </div>
-                        <div className="w-24 bg-beige/35 h-1.5 rounded-full mt-1.5 overflow-hidden">
+                        <div className="text-[11px] text-ticket-charcoal/55 mt-0.5 font-mono">
+                          Holds: {totalHeld} · Blocked: {totalBlocked} · Max/Order: {event.max_tickets_per_booking || 8}
+                        </div>
+                        {soldOutCats.length > 0 && (
+                          <div className="text-[10px] text-red-700 font-semibold mt-0.5">
+                            Sold out: {soldOutCats.join(', ')}
+                          </div>
+                        )}
+                        <div className="w-28 bg-beige/35 h-1.5 rounded-full mt-1.5 overflow-hidden">
                           <div 
                             className="bg-ticket-burgundy h-full rounded-full" 
-                            style={{ width: `${totalCapacity > 0 ? (totalSold / totalCapacity) * 100 : 0}%` }}
+                            style={{ width: `${totalCapacity > 0 ? Math.min(100, (totalSold / totalCapacity) * 100) : 0}%` }}
                           />
                         </div>
                       </td>

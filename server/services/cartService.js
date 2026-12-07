@@ -1,6 +1,5 @@
 import crypto from 'crypto';
 import {
-  getEventFromStore,
   getAllBookingsFromStore,
   getAllTicketsFromStore,
   getAllCartsFromStore,
@@ -10,9 +9,9 @@ import {
   getActiveSeatHoldsFromStore,
   upsertSeatHoldToStore,
   releaseSeatHoldInStore,
-  expireStaleCartsAndHoldsInStore,
-  getPromoCodeFromStore
+  expireStaleCartsAndHoldsInStore
 } from './persistenceService.js';
+import { validatePromoCodeServer } from './promoService.js';
 import { logActivity } from './activityService.js';
 import {
   getSessionStore,
@@ -20,8 +19,7 @@ import {
   getSoldSeatsFromSupabase,
   getActiveHeldSeatsSet,
   withSessionLock,
-  normalizeEventId,
-  confirmSeatsSold
+  normalizeEventId
 } from '../../api/seat-hold.js';
 import {
   getAuthoritativeEventRecord,
@@ -30,7 +28,6 @@ import {
 import { evaluateEventAvailability } from '../../src/utils/availabilityUtils.js';
 import {
   calculateOrderTotals,
-  calculatePromoDiscountFils,
   buildSeatRowsForEvent,
   getEventTicketCategories,
   matchTicketCategory,
@@ -93,7 +90,7 @@ function getOtherActiveGaHoldsMap(eventKey, sessionId, excludeCartId = null, now
 /**
  * Authoritatively builds and validates line items and pricing for a cart from live event data.
  */
-async function buildValidatedCartSummary(cart, eventRecord, { nowMs = Date.now(), promoNotice = null } = {}) {
+async function buildValidatedCartSummary(cart, eventRecord, { nowMs = Date.now(), promoNotice = null, persistChanges = true } = {}) {
   const items = [];
   const categories = getEventTicketCategories(eventRecord);
   const rows = buildSeatRowsForEvent(eventRecord);
@@ -162,60 +159,35 @@ async function buildValidatedCartSummary(cart, eventRecord, { nowMs = Date.now()
     discountFils: 0,
     vatInclusive: Boolean(eventRecord.vat_inclusive),
     vatRate: Number(eventRecord.vat_rate ?? 0.05),
-    serviceFeeFils: toFils(eventRecord.service_fee ?? 0)
+    serviceFee: Number(eventRecord.service_fee ?? 0),
+    serviceFeeType: eventRecord.service_fee_type || 'fixed_per_booking',
+    serviceFeeVatInclusive: Boolean(eventRecord.service_fee_vat_inclusive)
   });
 
-  // Authoritative Promo Revalidation
+  // Authoritative Promo Revalidation using centralized promoService
   let appliedPromo = null;
   let discountFils = 0;
   let effectivePromoNotice = promoNotice;
 
   if (cart.promo_code && baseTotals.subtotalFils > 0) {
-    const cleanCode = String(cart.promo_code).trim().toUpperCase();
-    const promo = getPromoCodeFromStore(cleanCode);
-    const nowDate = new Date(nowMs);
-    const bookings = getAllBookingsFromStore();
-    const matchingBookings = bookings.filter(
-      (b) =>
-        (b.promo_code && b.promo_code.toUpperCase() === cleanCode) ||
-        (b.discount_code && b.discount_code.toUpperCase() === cleanCode)
-    );
+    const promoResult = validatePromoCodeServer({
+      code: cart.promo_code,
+      subtotalFils: baseTotals.subtotalFils,
+      eventRecord,
+      customerEmail: cart.customer_email || null,
+      nowMs
+    });
 
-    let rejection = null;
-    if (!promo || (promo.status && promo.status !== 'active')) {
-      rejection = `Promo code ${cleanCode} is no longer active.`;
-    } else if (promo.valid_from && new Date(promo.valid_from) > nowDate) {
-      rejection = `Promo code ${cleanCode} is not active yet.`;
-    } else if (promo.valid_until && new Date(promo.valid_until) < nowDate) {
-      rejection = `Promo code ${cleanCode} has expired.`;
-    } else if (promo.event_id && promo.event_id !== eventRecord.id && promo.event_id !== eventRecord.slug) {
-      rejection = `Promo code ${cleanCode} is not valid for this event.`;
-    } else if (promo.min_order_amount && baseTotals.subtotalAed < Number(promo.min_order_amount)) {
-      rejection = `Promo code ${cleanCode} requires a minimum subtotal of AED ${promo.min_order_amount}.`;
-    } else if (promo.usage_limit && matchingBookings.length >= Number(promo.usage_limit)) {
-      rejection = `Promo code ${cleanCode} has reached its usage limit.`;
-    } else if (cart.customer_email && promo.per_customer_limit) {
-      const custUses = matchingBookings.filter(
-        (b) => (b.customer_email || '').toLowerCase() === cart.customer_email.toLowerCase()
-      ).length;
-      if (custUses >= Number(promo.per_customer_limit)) {
-        rejection = `Promo code ${cleanCode} has reached its per-customer limit.`;
-      }
-    }
-
-    if (rejection) {
+    if (!promoResult.valid) {
       cart.promo_code = null;
-      saveCartToStore(cart);
-      effectivePromoNotice = rejection;
+      if (persistChanges) saveCartToStore(cart);
+      effectivePromoNotice = promoResult.error;
+    } else if (promoResult.discountFils > 0) {
+      discountFils = promoResult.discountFils;
+      appliedPromo = promoResult.appliedCode;
     } else {
-      const computedDiscountFils = calculatePromoDiscountFils(baseTotals.subtotalFils, promo);
-      if (computedDiscountFils > 0) {
-        discountFils = computedDiscountFils;
-        appliedPromo = promo.code;
-      } else {
-        cart.promo_code = null;
-        saveCartToStore(cart);
-      }
+      cart.promo_code = null;
+      if (persistChanges) saveCartToStore(cart);
     }
   }
 
@@ -224,7 +196,9 @@ async function buildValidatedCartSummary(cart, eventRecord, { nowMs = Date.now()
     discountFils,
     vatInclusive: Boolean(eventRecord.vat_inclusive),
     vatRate: Number(eventRecord.vat_rate ?? 0.05),
-    serviceFeeFils: toFils(eventRecord.service_fee ?? 0)
+    serviceFee: Number(eventRecord.service_fee ?? 0),
+    serviceFeeType: eventRecord.service_fee_type || 'fixed_per_booking',
+    serviceFeeVatInclusive: Boolean(eventRecord.service_fee_vat_inclusive)
   });
 
   const expiresMs = new Date(cart.expires_at).getTime();
@@ -256,6 +230,8 @@ async function buildValidatedCartSummary(cart, eventRecord, { nowMs = Date.now()
       vatInclusive: Boolean(eventRecord.vat_inclusive),
       vatRate: Number(eventRecord.vat_rate ?? 0.05),
       serviceFee: Number(eventRecord.service_fee ?? 0),
+      serviceFeeType: eventRecord.service_fee_type || 'fixed_per_booking',
+      maxTicketsPerBooking: Number(eventRecord.max_tickets_per_booking) > 0 ? Number(eventRecord.max_tickets_per_booking) : MAX_TICKETS_PER_CART,
       seatingMode: cart.seating_mode || eventRecord.seating_mode || 'assigned'
     },
     items,
@@ -267,11 +243,15 @@ async function buildValidatedCartSummary(cart, eventRecord, { nowMs = Date.now()
       currency: 'AED',
       subtotalAed: finalTotals.subtotalAed,
       discountAed: finalTotals.discountAed,
+      taxableAed: finalTotals.taxableAed,
       vatAed: finalTotals.vatAed,
+      vatRate: finalTotals.vatRate,
       vatInclusive: finalTotals.vatInclusive,
       feeAed: finalTotals.feeAed,
+      serviceFeeType: finalTotals.serviceFeeType,
       totalAed: finalTotals.totalAed,
-      totalFils: finalTotals.totalFils
+      totalFils: finalTotals.totalFils,
+      pricingVersion: finalTotals.pricingVersion
     },
     customerInfo: {
       name: cart.customer_name || '',
@@ -482,6 +462,7 @@ export async function upsertCartSelection({
       seatingMode ||
       (Array.isArray(seats) && seats.length > 0 ? 'assigned' : eventRecord.seating_mode || 'assigned');
 
+    const eventMaxPerBooking = availability.maxTicketsPerBooking || MAX_TICKETS_PER_CART;
     const otherGaHolds = getOtherActiveGaHoldsMap(eventKey, effectiveSessionId, isSameSession ? existingCart.id : null, now);
     const categories = getEventTicketCategories(eventRecord);
     const rows = buildSeatRowsForEvent(eventRecord);
@@ -490,6 +471,7 @@ export async function upsertCartSelection({
     let cleanSeats = [];
     let cleanGaItems = [];
     let requestedByCatId = new Map();
+    let totalRequestedCount = 0;
 
     if (effectiveSeatingMode === 'general_admission') {
       const mergedMap = new Map();
@@ -504,15 +486,14 @@ export async function upsertCartSelection({
         mergedMap.set(matchedCat.id, (mergedMap.get(matchedCat.id) || 0) + qty);
       }
 
-      let totalQty = 0;
       for (const [catId, qty] of mergedMap.entries()) {
-        totalQty += qty;
+        totalRequestedCount += qty;
         const cat = categories.find((c) => c.id === catId);
         cleanGaItems.push({ ticketTypeId: catId, categoryName: cat?.name || 'General Admission', quantity: qty });
         requestedByCatId.set(catId, qty);
       }
 
-      if (totalQty === 0) {
+      if (totalRequestedCount === 0) {
         if (existingCart) {
           return await clearCartSelection({
             cartId: existingCart.id,
@@ -522,12 +503,9 @@ export async function upsertCartSelection({
         }
         return { statusCode: 400, success: false, code: 'EMPTY_SELECTION', error: 'Please select at least 1 ticket.' };
       }
-
-      if (totalQty > MAX_TICKETS_PER_CART) {
-        return { statusCode: 400, success: false, code: 'MAX_LIMIT_EXCEEDED', error: `Maximum ${MAX_TICKETS_PER_CART} tickets per order.` };
-      }
     } else {
       cleanSeats = Array.from(new Set((seats || []).map((s) => String(s).trim().toUpperCase()).filter(Boolean)));
+      totalRequestedCount = cleanSeats.length;
       if (cleanSeats.length === 0) {
         if (existingCart) {
           return await clearCartSelection({
@@ -537,10 +515,6 @@ export async function upsertCartSelection({
           });
         }
         return { statusCode: 400, success: false, code: 'EMPTY_SELECTION', error: 'Please select at least one seat.' };
-      }
-
-      if (cleanSeats.length > MAX_TICKETS_PER_CART) {
-        return { statusCode: 400, success: false, code: 'MAX_LIMIT_EXCEEDED', error: `Maximum ${MAX_TICKETS_PER_CART} seats per reservation.` };
       }
 
       const soldConflict = cleanSeats.filter((s) => session.soldSeats.has(s));
@@ -573,7 +547,7 @@ export async function upsertCartSelection({
       }
     }
 
-    // Validate category inventory limits (permanent sales + other customers' active holds)
+    // Validate category inventory limits FIRST so insufficient inventory message is exact before max-booking cap
     for (const [catId, count] of requestedByCatId.entries()) {
       const catAvail = availability.categories.find((c) => c.id === catId);
       if (catAvail) {
@@ -592,9 +566,42 @@ export async function upsertCartSelection({
             statusCode: 409,
             success: false,
             code: 'INSUFFICIENT_INVENTORY',
-            error: `Only ${effectiveRemaining} ticket(s) remaining in ${catAvail.name}.`
+            error: `Only ${effectiveRemaining} ${effectiveRemaining === 1 ? 'ticket is' : 'tickets are'} currently available. Please adjust your selection.`
           };
         }
+      }
+    }
+
+    // Validate configured per-booking and per-customer limits
+    if (totalRequestedCount > eventMaxPerBooking) {
+      return {
+        statusCode: 400,
+        success: false,
+        code: 'MAX_LIMIT_EXCEEDED',
+        error: `Maximum ${eventMaxPerBooking} tickets allowed per booking for this event.`
+      };
+    }
+
+    if (availability.maxTicketsPerCustomer && (customerInfo?.email || verifiedUserId)) {
+      const targetEmail = String(customerInfo?.email || '').trim().toLowerCase();
+      const existingPurchasedQty = getAllBookingsFromStore()
+        .filter((b) =>
+          b.booking_status !== 'cancelled' &&
+          b.booking_status !== 'refunded' &&
+          normalizeEventId(b.event_id) === eventKey &&
+          ((verifiedUserId && b.user_id === verifiedUserId) ||
+            (targetEmail && (b.customer_email || '').toLowerCase() === targetEmail))
+        )
+        .reduce((sum, b) => sum + (Number(b.quantity || b.ticket_quantity) || 0), 0);
+
+      if (existingPurchasedQty + totalRequestedCount > availability.maxTicketsPerCustomer) {
+        const remainingForCust = Math.max(0, availability.maxTicketsPerCustomer - existingPurchasedQty);
+        return {
+          statusCode: 400,
+          success: false,
+          code: 'MAX_CUSTOMER_LIMIT_EXCEEDED',
+          error: `This event limits purchases to ${availability.maxTicketsPerCustomer} tickets per customer (${remainingForCust} remaining).`
+        };
       }
     }
 
@@ -967,14 +974,14 @@ export async function updateCartPromoCode({ cartId, promoCode = null, customerEm
 
   const cleanCode = String(promoCode).trim().toUpperCase();
   const candidateCart = { ...cart, promo_code: cleanCode };
-  const testSummary = await buildValidatedCartSummary(candidateCart, eventRecord, { nowMs: now });
+  const testSummary = await buildValidatedCartSummary(candidateCart, eventRecord, { nowMs: now, persistChanges: false });
 
   if (!testSummary.appliedPromo) {
     return {
       statusCode: 200,
       success: false,
       valid: false,
-      error: testSummary.promoNotice || 'Invalid or ineligible promo code for this order.'
+      error: testSummary.promoNotice || 'This promo code is invalid. Please check the code and try again.'
     };
   }
 
@@ -982,7 +989,13 @@ export async function updateCartPromoCode({ cartId, promoCode = null, customerEm
   saveCartToStore(cart);
   await syncCartToSupabase(cart, testSummary.items, supabase);
 
-  return { statusCode: 200, success: true, valid: true, cart: testSummary };
+  return {
+    statusCode: 200,
+    success: true,
+    valid: true,
+    message: 'Promo code applied successfully.',
+    cart: testSummary
+  };
 }
 
 /**

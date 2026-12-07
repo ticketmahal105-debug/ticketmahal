@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { useCart } from '../../context/CartContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { formatGstDate, formatGstTime } from '../../utils/dateUtils';
+import { formatAed } from '../../utils/pricingUtils';
 
 function formatCountdown(secs) {
   const s = Math.max(0, Number(secs) || 0);
@@ -99,10 +100,10 @@ export default function CartContent({
     setPromoMessage(null);
     const res = await applyPromo(promoInput.trim(), cart?.customerInfo?.email || null);
     if (!res.success || res.valid === false) {
-      setPromoMessage({ type: 'error', text: res.error || 'Invalid promo code.' });
+      setPromoMessage({ type: 'error', text: res.error || 'This promo code is invalid. Please check the code and try again.' });
     } else {
       setPromoInput('');
-      setPromoMessage({ type: 'success', text: `Promo code ${res.cart?.appliedPromo} applied.` });
+      setPromoMessage({ type: 'success', text: res.message || 'Promo code applied successfully.' });
     }
   };
 
@@ -412,7 +413,7 @@ export default function CartContent({
 
                   <div className="text-xs text-ticket-charcoal/60 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                     {item.row && <span>Row {item.row}</span>}
-                    <span>Unit: {formatPrice(item.unitPriceAed)}</span>
+                    <span>Unit: {formatPrice(item.unitPriceAed, { decimals: 2 })}</span>
                     {isAssignedSeating ? (
                       <span>Qty: 1</span>
                     ) : (
@@ -437,7 +438,7 @@ export default function CartContent({
                       <span className="w-6 text-center text-xs font-bold font-mono">{item.quantity}</span>
                       <button
                         type="button"
-                        disabled={isMutating || totalQuantity >= 8}
+                        disabled={isMutating || totalQuantity >= (event.maxTicketsPerBooking || 8)}
                         onClick={() => updateGaQuantity({ ticketTypeId: item.ticketTypeId, delta: 1 })}
                         aria-label={`Increase quantity for ${item.categoryName}`}
                         className="w-7 h-7 rounded-lg bg-white text-ticket-charcoal hover:bg-ticket-beige/40 flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer"
@@ -449,7 +450,7 @@ export default function CartContent({
 
                   <div className={isRtl ? 'text-left' : 'text-right'}>
                     <span className="font-playfair font-bold text-sm sm:text-base text-ticket-burgundy block">
-                      {formatPrice(item.subtotalAed)}
+                      {formatPrice(item.subtotalAed, { decimals: 2 })}
                     </span>
                     {isConverted && (
                       <span className="text-[10px] font-mono text-ticket-charcoal/45">
@@ -541,7 +542,7 @@ export default function CartContent({
               </form>
               {appliedPromo && (
                 <p className="text-[11px] text-emerald-700 font-semibold">
-                  ✓ Promo code <strong>{appliedPromo}</strong> active
+                  ✓ Promo code applied successfully. (<strong>{appliedPromo}</strong>)
                 </p>
               )}
               {promoMessage && (
@@ -555,39 +556,48 @@ export default function CartContent({
             <div className="space-y-2.5 text-xs sm:text-sm border-t border-ticket-beige/60 pt-4">
               <div className="flex justify-between text-ticket-charcoal/75">
                 <span>Tickets ({totalQuantity}) Subtotal</span>
-                <span className="font-mono font-semibold">{formatPrice(pricing.subtotalAed)}</span>
+                <span className="font-mono font-semibold">{formatPrice(pricing.subtotalAed, { decimals: 2 })}</span>
               </div>
 
               {pricing.discountAed > 0 && (
                 <div className="flex justify-between text-emerald-700 font-semibold">
                   <span>Promo Discount ({appliedPromo})</span>
-                  <span className="font-mono">-{formatPrice(pricing.discountAed)}</span>
+                  <span className="font-mono">-{formatPrice(pricing.discountAed, { decimals: 2 })}</span>
                 </div>
               )}
 
               <div className="flex justify-between text-ticket-charcoal/75">
-                <span>5% UAE VAT {pricing.vatInclusive ? '(Included)' : ''}</span>
-                <span className="font-mono">{formatPrice(pricing.vatAed)}</span>
+                <span>Service / Booking Fee</span>
+                <span className="font-mono">{formatPrice(pricing.feeAed || 0, { decimals: 2 })}</span>
               </div>
 
               <div className="flex justify-between text-ticket-charcoal/75">
-                <span>Booking & Service Fees</span>
-                {pricing.feeAed > 0 ? (
-                  <span className="font-mono">{formatPrice(pricing.feeAed)}</span>
-                ) : (
-                  <span className="text-emerald-700 font-bold">Free</span>
-                )}
+                <span>Taxable Amount</span>
+                <span className="font-mono">
+                  {formatPrice(
+                    pricing.taxableAed ??
+                      (pricing.vatInclusive
+                        ? Math.max(0, Number(pricing.totalAed || 0) - Number(pricing.vatAed || 0))
+                        : Math.max(0, Number(pricing.subtotalAed || 0) - Number(pricing.discountAed || 0) + Number(pricing.feeAed || 0))),
+                    { decimals: 2 }
+                  )}
+                </span>
+              </div>
+
+              <div className="flex justify-between text-ticket-charcoal/75">
+                <span>VAT ({Math.round(Number(pricing.vatRate ?? 0.05) * 100)}%{pricing.vatInclusive ? ' Included' : ''})</span>
+                <span className="font-mono">{formatPrice(pricing.vatAed, { decimals: 2 })}</span>
               </div>
 
               <div className="flex justify-between items-baseline pt-3 border-t border-ticket-beige text-base font-bold text-ticket-charcoal">
                 <span>{isConverted ? 'Indicative Total' : 'Total Payable'}</span>
                 <div className={isRtl ? 'text-left' : 'text-right'}>
                   <span className="font-playfair text-2xl font-extrabold text-ticket-burgundy block">
-                    {formatPrice(pricing.totalAed)}
+                    {formatPrice(pricing.totalAed, { decimals: 2 })}
                   </span>
                   {isConverted && (
                     <span className="text-[11px] font-mono font-normal text-ticket-charcoal/55">
-                      Authoritative Checkout: AED {pricing.totalAed}
+                      Authoritative Checkout: {formatAed(pricing.totalAed)}
                     </span>
                   )}
                 </div>
@@ -601,7 +611,7 @@ export default function CartContent({
               className="w-full py-4 bg-ticket-burgundy text-white font-bold rounded-2xl shadow-lg hover:bg-[#601822] disabled:opacity-40 disabled:cursor-not-allowed transition-all text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
             >
               <ShieldCheck size={18} />
-              <span>Proceed to Checkout (AED {pricing.totalAed})</span>
+              <span>Proceed to Checkout ({formatAed(pricing.totalAed)})</span>
             </button>
           </div>
         </div>

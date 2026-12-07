@@ -288,6 +288,14 @@ export function evaluateEventAvailability(event, options = {}) {
   }
 
   const isBookable = reasonCode === 'OPEN';
+  const configuredMaxBooking = parseInt(event.max_tickets_per_booking, 10);
+  const maxTicketsPerBooking = Number.isFinite(configuredMaxBooking) && configuredMaxBooking > 0
+    ? configuredMaxBooking
+    : 8;
+  const configuredMaxCustomer = parseInt(event.max_tickets_per_customer, 10);
+  const maxTicketsPerCustomer = Number.isFinite(configuredMaxCustomer) && configuredMaxCustomer > 0
+    ? configuredMaxCustomer
+    : null;
 
   return {
     isBookable,
@@ -304,6 +312,8 @@ export function evaluateEventAvailability(event, options = {}) {
     statusBadge,
     lifecycleStatus,
     message,
+    maxTicketsPerBooking,
+    maxTicketsPerCustomer,
     eventStartMs: eventStartDateObj ? eventStartDateObj.getTime() : null,
     eventEndMs: eventEndDateObj ? eventEndDateObj.getTime() : null,
     salesStartMs: salesStartObj ? salesStartObj.getTime() : null,

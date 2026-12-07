@@ -6,6 +6,7 @@
 
 export const UAE_VAT_RATE = 0.05; // 5% UAE Federal Value Added Tax
 export const AUTHORITATIVE_CURRENCY = 'AED';
+export const PRICING_VERSION = '2026.1-fils';
 
 export function toFils(amountAed) {
   const num = Number(amountAed);
@@ -16,6 +17,19 @@ export function toFils(amountAed) {
 export function fromFils(fils) {
   const num = Math.round(Number(fils) || 0);
   return num / 100;
+}
+
+/**
+ * Formats any monetary amount strictly in AED with exactly two decimal places (e.g. AED 200.00).
+ */
+export function formatAed(amountAed, { includeCurrency = true } = {}) {
+  const num = Number(amountAed);
+  const safe = Number.isFinite(num) ? num : 0;
+  const formatted = safe.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return includeCurrency ? `${AUTHORITATIVE_CURRENCY} ${formatted}` : formatted;
 }
 
 /**
@@ -164,9 +178,39 @@ export function calculatePromoDiscountFils(subtotalFils, promo) {
 }
 
 /**
+ * Computes authoritative service fee in integer fils from approved event configuration:
+ * Supports: 'none' | 'fixed_per_booking' | 'fixed_per_ticket' | 'percentage'.
+ */
+export function computeServiceFeeFils({
+  taxableTicketFils = 0,
+  ticketCount = 0,
+  serviceFee = 0,
+  serviceFeeType = 'fixed_per_booking'
+}) {
+  const rawVal = Number(serviceFee);
+  if (!Number.isFinite(rawVal) || rawVal <= 0 || serviceFeeType === 'none' || ticketCount <= 0) {
+    return 0;
+  }
+
+  switch (serviceFeeType) {
+    case 'fixed_per_ticket':
+      return toFils(rawVal) * Math.max(0, parseInt(ticketCount, 10) || 0);
+    case 'percentage': {
+      const pct = Math.max(0, Math.min(100, rawVal));
+      return Math.round((Math.max(0, taxableTicketFils) * pct) / 100);
+    }
+    case 'fixed_per_booking':
+    default:
+      return toFils(rawVal);
+  }
+}
+
+/**
  * Authoritative Integer Minor-Unit (Fils) Order Total Calculation.
- * Handles both VAT-exclusive (standard +5% UAE VAT) and VAT-inclusive configurations
- * without double-taxation or floating-point rounding drift.
+ * Supports:
+ * - VAT-exclusive tickets (+5% UAE VAT on taxable discounted ticket amount + fee where applicable)
+ * - VAT-inclusive ticket prices (extracts embedded VAT accurately without double-charging)
+ * - Fixed per booking, fixed per ticket, percentage, or zero service fee
  */
 export function calculateOrderTotals({
   items = [], // Array of { price, quantity }
@@ -174,7 +218,12 @@ export function calculateOrderTotals({
   vatInclusive = false,
   vatRate = UAE_VAT_RATE,
   serviceFeeFils = 0,
+  serviceFee = null,
+  serviceFeeType = 'fixed_per_booking',
+  serviceFeeVatInclusive = false
 }) {
+  const ticketCount = items.reduce((sum, item) => sum + Math.max(0, parseInt(item.quantity ?? 1, 10) || 0), 0);
+
   const subtotalFils = items.reduce((sum, item) => {
     const unitFils = toFils(item.price);
     const qty = Math.max(0, parseInt(item.quantity ?? 1, 10) || 0);
@@ -182,36 +231,79 @@ export function calculateOrderTotals({
   }, 0);
 
   const safeDiscountFils = Math.max(0, Math.min(subtotalFils, Math.round(discountFils)));
-  const taxableFils = Math.max(0, subtotalFils - safeDiscountFils);
-  const safeFeeFils = Math.max(0, Math.round(serviceFeeFils));
+  const discountedTicketsFils = Math.max(0, subtotalFils - safeDiscountFils);
 
+  const resolvedFeeFils =
+    serviceFee !== null && serviceFee !== undefined
+      ? computeServiceFeeFils({
+          taxableTicketFils: discountedTicketsFils,
+          ticketCount,
+          serviceFee,
+          serviceFeeType
+        })
+      : Math.max(0, Math.round(serviceFeeFils));
+
+  let netTicketsFils = 0;
+  let ticketVatFils = 0;
+  let feeVatFils = 0;
+  let taxableFils = 0;
   let vatFils = 0;
   let totalFils = 0;
 
   if (vatInclusive) {
-    // VAT is already embedded inside ticket price — never add VAT a second time
-    vatFils = Math.round(taxableFils - taxableFils / (1 + vatRate));
-    totalFils = taxableFils + safeFeeFils;
+    // VAT is already embedded inside advertised ticket price — extract included VAT without adding it again
+    ticketVatFils = Math.round(discountedTicketsFils - discountedTicketsFils / (1 + vatRate));
+    netTicketsFils = Math.max(0, discountedTicketsFils - ticketVatFils);
+
+    if (resolvedFeeFils > 0) {
+      if (serviceFeeVatInclusive || vatRate === 0) {
+        feeVatFils = Math.round(resolvedFeeFils - resolvedFeeFils / (1 + vatRate));
+        taxableFils = netTicketsFils + Math.max(0, resolvedFeeFils - feeVatFils);
+        vatFils = ticketVatFils + feeVatFils;
+        totalFils = discountedTicketsFils + resolvedFeeFils;
+      } else {
+        // Tickets are VAT-inclusive while separately itemized service fee is taxable VAT-exclusive
+        taxableFils = netTicketsFils + resolvedFeeFils;
+        feeVatFils = Math.round(resolvedFeeFils * vatRate);
+        vatFils = ticketVatFils + feeVatFils;
+        totalFils = discountedTicketsFils + resolvedFeeFils + feeVatFils;
+      }
+    } else {
+      taxableFils = netTicketsFils;
+      vatFils = ticketVatFils;
+      totalFils = discountedTicketsFils;
+    }
   } else {
-    // Standard VAT-exclusive ticket pricing + 5% UAE VAT
-    vatFils = Math.round(taxableFils * vatRate);
-    totalFils = taxableFils + vatFils + safeFeeFils;
+    // Standard VAT-exclusive ticket pricing + applicable VAT on discounted taxable amount
+    taxableFils = discountedTicketsFils + (serviceFeeVatInclusive ? Math.round(resolvedFeeFils / (1 + vatRate)) : resolvedFeeFils);
+    ticketVatFils = Math.round(discountedTicketsFils * vatRate);
+    feeVatFils = serviceFeeVatInclusive
+      ? Math.max(0, resolvedFeeFils - Math.round(resolvedFeeFils / (1 + vatRate)))
+      : Math.round(resolvedFeeFils * vatRate);
+    vatFils = Math.round((discountedTicketsFils + (serviceFeeVatInclusive ? 0 : resolvedFeeFils)) * vatRate) +
+      (serviceFeeVatInclusive ? feeVatFils : 0);
+    totalFils = discountedTicketsFils + resolvedFeeFils + (serviceFeeVatInclusive ? ticketVatFils : vatFils);
   }
 
   return {
+    ticketCount,
     subtotalFils,
     discountFils: safeDiscountFils,
+    discountedTicketsFils,
     taxableFils,
     vatFils,
-    feeFils: safeFeeFils,
+    feeFils: resolvedFeeFils,
     totalFils,
     subtotalAed: fromFils(subtotalFils),
     discountAed: fromFils(safeDiscountFils),
+    taxableAed: fromFils(taxableFils),
     vatAed: fromFils(vatFils),
-    feeAed: fromFils(safeFeeFils),
+    feeAed: fromFils(resolvedFeeFils),
     totalAed: fromFils(totalFils),
     vatInclusive: Boolean(vatInclusive),
     vatRate,
+    serviceFeeType: resolvedFeeFils > 0 ? (serviceFeeType || 'fixed_per_booking') : 'none',
+    pricingVersion: PRICING_VERSION,
     currency: AUTHORITATIVE_CURRENCY,
   };
 }

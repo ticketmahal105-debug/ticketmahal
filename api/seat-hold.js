@@ -346,12 +346,16 @@ export default async function handler(req, res) {
           }
         }
 
+        const maxSeatsForEvent = eventRecord?.max_tickets_per_booking > 0
+          ? Number(eventRecord.max_tickets_per_booking)
+          : 8;
+
         if (!Array.isArray(seats) || seats.length === 0) {
           return res.status(400).json({ success: false, error: 'Please select at least one seat.' });
         }
 
-        if (seats.length > 8) {
-          return res.status(400).json({ success: false, error: 'Maximum 8 seats per reservation transaction.' });
+        if (seats.length > maxSeatsForEvent) {
+          return res.status(400).json({ success: false, code: 'MAX_LIMIT_EXCEEDED', error: `Maximum ${maxSeatsForEvent} seats per reservation transaction.` });
         }
 
         const upperSeats = Array.from(new Set(seats.map((s) => String(s).trim().toUpperCase()).filter(Boolean)));

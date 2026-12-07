@@ -7,8 +7,10 @@ import {
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { verifyNGeniusPayment } from '../services/ngeniusService';
+import { usePageSeo } from '../utils/seoUtils';
 
 export default function PaymentCallbackPage() {
+  usePageSeo({ title: 'Payment Verification | Ticket Mahal', noindex: true });
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 

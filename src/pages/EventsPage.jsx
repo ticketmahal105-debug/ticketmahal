@@ -24,8 +24,14 @@ import {
   buildUpdatedSearchParams
 } from '../utils/eventFilterSort';
 import { formatGstDate, formatGstTime } from '../utils/dateUtils';
+import { usePageSeo } from '../utils/seoUtils';
 
 export default function EventsPage() {
+  usePageSeo({
+    title: 'Explore Upcoming Events & Shows | Ticket Mahal',
+    description: 'Browse upcoming movies, concerts, comedy shows, theatre productions, festivals, and curated experiences across the UAE on Ticket Mahal.',
+    canonicalPath: '/events',
+  });
   const { t, i18n } = useTranslation();
   const isRtl = i18n.language?.startsWith('ar');
   const { formatPrice } = useCurrency();

@@ -1,13 +1,14 @@
-import { 
-  getAllEventsFromStore, 
-  getEventFromStore, 
-  saveEventToStore, 
+import {
+  getAllEventsFromStore,
+  getEventFromStore,
+  saveEventToStore,
   deleteEventFromStore,
   getAllBookingsFromStore,
   getAllTicketsFromStore,
   recordActivityToStore
 } from '../server/services/persistenceService.js';
 import { getSupabaseAdmin } from '../server/services/fulfillmentService.js';
+import { invalidateSitemapCache } from '../server/services/sitemapService.js';
 import { evaluateEventAvailability } from '../src/utils/availabilityUtils.js';
 import { resolveVenueDetails } from '../src/data/verifiedVenues.js';
 
@@ -86,7 +87,7 @@ export default async function handler(req, res) {
               doors_open: saved.doors_open,
               status: saved.status || 'active',
             });
-          } catch (_) {}
+          } catch (_) { }
         }
         return res.status(200).json({ success: true, venue: saved });
       }
@@ -114,7 +115,7 @@ export default async function handler(req, res) {
         try {
           const { data } = await supabase.from('events').select('*, ticket_types(*)');
           if (Array.isArray(data)) dbEvents = data;
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // Merge store events with Supabase events
@@ -180,10 +181,22 @@ export default async function handler(req, res) {
         if (!existing) {
           return res.status(404).json({ success: false, error: 'Event not found' });
         }
+        const nextStatus = req.body.status || 'published';
         const updated = saveEventToStore({
           ...existing,
-          status: req.body.status || 'published'
+          status: nextStatus
         });
+
+        if (supabase) {
+          try {
+            await supabase
+              .from('events')
+              .update({ status: nextStatus, updated_at: updated.updated_at })
+              .or(`id.eq.${existing.id},slug.eq.${existing.slug || existing.id}`);
+          } catch (_) { }
+        }
+
+        invalidateSitemapCache();
 
         recordActivityToStore({
           id: `act-evt-${Date.now()}`,
@@ -192,7 +205,7 @@ export default async function handler(req, res) {
           customer: 'Admin',
           event: existing.event_name,
           status: 'success',
-          details: `Event "${existing.event_name}" status changed to ${req.body.status}`
+          details: `Event "${existing.event_name}" status changed to ${nextStatus}`
         });
 
         return res.status(200).json({ success: true, event: updated });
@@ -214,6 +227,8 @@ export default async function handler(req, res) {
           status: 'draft',
           created_at: new Date().toISOString()
         }, original.ticket_types || []);
+
+        invalidateSitemapCache();
 
         recordActivityToStore({
           id: `act-evt-${Date.now()}`,
@@ -272,6 +287,8 @@ export default async function handler(req, res) {
         }
       }
 
+      invalidateSitemapCache();
+
       recordActivityToStore({
         id: `act-evt-${Date.now()}`,
         timestamp: new Date().toISOString(),
@@ -301,6 +318,12 @@ export default async function handler(req, res) {
         const existing = getEventFromStore(id);
         if (existing) {
           const archived = saveEventToStore({ ...existing, status: 'cancelled' });
+          if (supabase) {
+            try {
+              await supabase.from('events').update({ status: 'cancelled', updated_at: archived.updated_at }).eq('id', existing.id);
+            } catch (_) { }
+          }
+          invalidateSitemapCache();
           return res.status(200).json({
             success: true,
             archived: true,
@@ -311,6 +334,12 @@ export default async function handler(req, res) {
       }
 
       const deleted = deleteEventFromStore(id);
+      if (supabase) {
+        try {
+          await supabase.from('events').delete().eq('id', id);
+        } catch (_) { }
+      }
+      invalidateSitemapCache();
       return res.status(200).json({ success: true, deleted: true, event: deleted });
     }
 

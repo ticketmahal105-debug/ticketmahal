@@ -58,8 +58,15 @@ import AdminPromoCodes from './admin/pages/AdminPromoCodes';
 import AdminCategories from './admin/pages/AdminCategories';
 import AdminVenues from './admin/pages/AdminVenues';
 import AdminReports from './admin/pages/AdminReports';
+import { usePageSeo } from './utils/seoUtils';
 
 function Home() {
+  usePageSeo({
+    title: 'Ticket Mahal — Premier Live Events, Concerts & Cinema in the UAE',
+    description: 'Discover and book verified tickets to premiere cinema, live concerts, theatre shows, and attractions across Dubai, Abu Dhabi, and the UAE with Ticket Mahal.',
+    canonicalPath: '/',
+  });
+
   return (
     <div className="bg-premium-noise min-h-screen selection:bg-ticket-burgundy/30 selection:text-charcoal flex flex-col justify-between">
       <Navbar />

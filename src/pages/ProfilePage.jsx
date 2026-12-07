@@ -10,8 +10,10 @@ import PersonalInformation from '../components/profile/PersonalInformation';
 import AccountInformation from '../components/profile/AccountInformation';
 import SecuritySection from '../components/profile/SecuritySection';
 import ProfileSkeleton from '../components/profile/ProfileSkeleton';
+import { usePageSeo } from '../utils/seoUtils';
 
 const ProfilePage = () => {
+  usePageSeo({ title: 'My Profile | Ticket Mahal', noindex: true });
   const { user } = useAuth();
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);

@@ -4,6 +4,7 @@ import { MapPin, Users, Building2, CheckCircle2, ArrowRight, X } from 'lucide-re
 import { Link } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import { usePageSeo } from '../utils/seoUtils';
 
 const VENUES = [
   {
@@ -121,6 +122,11 @@ const VENUES = [
 ];
 
 export default function VenuesPage() {
+  usePageSeo({
+    title: 'Verified UAE Venues & Auditoriums | Ticket Mahal',
+    description: 'Explore premier cinemas, arenas, concert halls, and cultural venues across Dubai and the UAE partnering with Ticket Mahal.',
+    canonicalPath: '/venues',
+  });
   const [selectedCity, setSelectedCity] = useState('All');
   const [selectedVenueModal, setSelectedVenueModal] = useState(null);
 

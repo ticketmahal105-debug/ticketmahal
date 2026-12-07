@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminTopbar from '../components/AdminTopbar';
+import { usePageSeo } from '../../utils/seoUtils';
 
 const AdminLayout = () => {
+  usePageSeo({ title: 'Admin Workspace | Ticket Mahal', noindex: true });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (

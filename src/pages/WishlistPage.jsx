@@ -11,11 +11,13 @@ import WishlistEventCard from '../components/wishlist/WishlistEventCard';
 import WishlistEmptyState from '../components/wishlist/WishlistEmptyState';
 import WishlistSkeleton from '../components/wishlist/WishlistSkeleton';
 import UnifiedBookingModal from '../components/booking/UnifiedBookingModal';
+import { usePageSeo } from '../utils/seoUtils';
 
 const FILTERS = ['all', 'upcoming', 'past'];
 const FILTER_LABELS = { all: 'All Events', upcoming: 'Upcoming', past: 'Past Events' };
 
 const WishlistPage = () => {
+  usePageSeo({ title: 'My Wishlist | Ticket Mahal', noindex: true });
   const { user } = useAuth();
   const { wishlistEventIds, refreshWishlist } = useWishlist();
   const [savedEvents, setSavedEvents] = useState([]);

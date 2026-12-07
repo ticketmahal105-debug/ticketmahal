@@ -3,8 +3,14 @@ import { motion } from 'framer-motion';
 import { ShieldCheck, BarChart3, QrCode, CreditCard, Send, CheckCircle2 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import { usePageSeo } from '../utils/seoUtils';
 
 export default function OrganizersPage() {
+  usePageSeo({
+    title: 'List Your Event with Ticket Mahal | Organizers',
+    description: 'Partner with Ticket Mahal to manage event ticketing, seat mapping, and QR verification across the UAE.',
+    canonicalPath: '/become-an-organizer',
+  });
   const [formData, setFormData] = useState({
     organizationName: '',
     contactName: '',

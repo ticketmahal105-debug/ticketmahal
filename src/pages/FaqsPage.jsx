@@ -4,6 +4,7 @@ import { ChevronDown, Search, HelpCircle, MessageSquare, ArrowRight, X } from 'l
 import { Link } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import { usePageSeo } from '../utils/seoUtils';
 
 const FAQ_ITEMS = [
   {
@@ -90,6 +91,11 @@ const CATEGORIES = [
 ];
 
 export default function FaqsPage() {
+  usePageSeo({
+    title: 'Frequently Asked Questions | Ticket Mahal',
+    description: 'Answers about booking tickets, digital E-Tickets, QR entry, VAT receipts, and refunds on Ticket Mahal.',
+    canonicalPath: '/faqs',
+  });
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedId, setExpandedId] = useState(1); // default open first item

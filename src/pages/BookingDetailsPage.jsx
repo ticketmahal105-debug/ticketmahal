@@ -10,8 +10,10 @@ import PaymentStatusBadge from '../components/bookings/PaymentStatusBadge';
 import PriceBreakdown from '../components/bookings/PriceBreakdown';
 import BookingTickets from '../components/bookings/BookingTickets';
 import { formatGstDate, formatGstTime, formatGstFull } from '../utils/dateUtils';
+import { usePageSeo } from '../utils/seoUtils';
 
 const BookingDetailsPage = () => {
+  usePageSeo({ title: 'Booking Details | Ticket Mahal', noindex: true });
   const { bookingNumber } = useParams();
   const { user } = useAuth();
   const navigate = useNavigate();

@@ -4,8 +4,10 @@ import { useAuth } from '../hooks/useAuth';
 import PasswordField from '../components/auth/PasswordField';
 import AuthMessage from '../components/auth/AuthMessage';
 import Navbar from '../components/Navbar';
+import { usePageSeo } from '../utils/seoUtils';
 
 const ResetPassword = () => {
+  usePageSeo({ title: 'Reset Password | Ticket Mahal', noindex: true });
   const { updatePassword, session, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   

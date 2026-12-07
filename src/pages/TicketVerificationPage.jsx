@@ -4,12 +4,14 @@ import { CheckCircle2, XCircle, AlertTriangle, Clock, MapPin, Calendar, User, Sh
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { formatGstFull } from '../utils/dateUtils';
+import { usePageSeo } from '../utils/seoUtils';
 
 /**
  * Ticket Mahal Official Scanner & Verification Page
  * Handles /verify-ticket/:token scans by gate staff or attendees.
  */
 export default function TicketVerificationPage() {
+  usePageSeo({ title: 'Ticket Verification | Ticket Mahal', noindex: true });
   const { token } = useParams();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);

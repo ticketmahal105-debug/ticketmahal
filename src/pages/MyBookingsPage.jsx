@@ -8,11 +8,13 @@ import BookingCard from '../components/bookings/BookingCard';
 import BookingEmptyState from '../components/bookings/BookingEmptyState';
 import BookingSkeleton from '../components/bookings/BookingSkeleton';
 import { evaluateEventAvailability } from '../utils/availabilityUtils';
+import { usePageSeo } from '../utils/seoUtils';
 
 const FILTERS = ['all', 'upcoming', 'completed', 'cancelled'];
 const FILTER_LABELS = { all: 'All', upcoming: 'Upcoming', completed: 'Completed', cancelled: 'Cancelled' };
 
 const MyBookingsPage = () => {
+  usePageSeo({ title: 'My Bookings | Ticket Mahal', noindex: true });
   const { user } = useAuth();
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);

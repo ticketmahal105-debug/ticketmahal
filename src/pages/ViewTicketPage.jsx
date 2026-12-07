@@ -9,6 +9,7 @@ import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { formatGstDate, formatGstTime, formatGstDateTime } from '../utils/dateUtils';
 import { formatAed } from '../utils/pricingUtils';
+import { usePageSeo } from '../utils/seoUtils';
 
 /**
  * ViewTicketPage: Premium full digital E-Ticket view inspired directly by the reference format.
@@ -21,6 +22,7 @@ import { formatAed } from '../utils/pricingUtils';
  * 6. PDF download & Print actions
  */
 export default function ViewTicketPage() {
+  usePageSeo({ title: 'Digital E-Ticket | Ticket Mahal', noindex: true });
   const params = useParams();
   const lookupToken = params.token || params.bookingNumber || params.bookingOrTicketId;
   const { user } = useAuth();

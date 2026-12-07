@@ -23,6 +23,7 @@ import { evaluateEventAvailability } from '../utils/availabilityUtils';
 import { formatGstDate, formatGstTime } from '../utils/dateUtils';
 import { buildPublicEventUrl, ensureAbsoluteHttpsImage, buildCleanEventDescription } from '../utils/shareUtils';
 import { buildVenueMapLinks } from '../utils/mapUtils';
+import { applyDocumentSeo, buildEventStructuredData } from '../utils/seoUtils';
 
 function upsertHeadMeta(selector, createAttrs, content) {
   if (typeof document === 'undefined' || !content) return;
@@ -33,17 +34,6 @@ function upsertHeadMeta(selector, createAttrs, content) {
     document.head.appendChild(el);
   }
   el.setAttribute('content', content);
-}
-
-function upsertCanonicalLink(href) {
-  if (typeof document === 'undefined' || !href) return;
-  let link = document.head.querySelector('link[rel="canonical"]');
-  if (!link) {
-    link = document.createElement('link');
-    link.setAttribute('rel', 'canonical');
-    document.head.appendChild(link);
-  }
-  link.setAttribute('href', href);
 }
 
 export default function EventDetailsPage() {
@@ -165,20 +155,43 @@ export default function EventDetailsPage() {
     [movie?.venue, resolvedVenue, movie?.city]
   );
 
-  // Synchronize client-side Open Graph, Twitter Card & canonical link metadata cleanly
+  const availability = useMemo(
+    () =>
+      evaluateEventAvailability(movie, {
+        soldSeats: seatStatusData.soldSeats,
+        activeHeldSeats: seatStatusData.heldSeats,
+        showtime: selectedShowtime,
+      }),
+    [movie, seatStatusData, selectedShowtime]
+  );
+
+  // Synchronize client-side Open Graph, Twitter Card, canonical URL, noindex, & Schema.org Event JSON-LD cleanly
   useEffect(() => {
     if (!movie || notFound) return;
-    const status = String(movie.status || 'published').toLowerCase();
-    if (status === 'draft' || status === 'archived' || status === 'unpublished') return;
+    const status = String(movie.status || 'published').trim().toLowerCase();
+    const isPrivateOrUnpublished = ['draft', 'archived', 'unpublished', 'private', 'deleted', 'hidden'].includes(status) || movie.is_private === true;
+
+    if (isPrivateOrUnpublished) {
+      applyDocumentSeo({ noindex: true });
+      return () => {
+        const scriptEl = document.getElementById('tm-structured-data');
+        if (scriptEl) scriptEl.remove();
+      };
+    }
 
     const pageTitle = movie.seoTitle || `${movie.title} – Tickets & Details | Ticket Mahal`;
     const desc = buildCleanEventDescription(movie);
     const canonicalUrl = buildPublicEventUrl(movie);
     const ogImage = ensureAbsoluteHttpsImage(movie.image || movie.event_image);
+    const jsonLd = buildEventStructuredData(movie, resolvedVenue, availability);
 
-    document.title = pageTitle;
-    upsertHeadMeta('meta[name="description"]', { name: 'description' }, desc);
-    upsertCanonicalLink(canonicalUrl);
+    applyDocumentSeo({
+      title: pageTitle,
+      description: desc,
+      canonicalUrl,
+      noindex: false,
+      jsonLd,
+    });
     upsertHeadMeta('meta[property="og:title"]', { property: 'og:title' }, pageTitle);
     upsertHeadMeta('meta[property="og:description"]', { property: 'og:description' }, desc);
     upsertHeadMeta('meta[property="og:image"]', { property: 'og:image' }, ogImage);
@@ -190,17 +203,12 @@ export default function EventDetailsPage() {
     upsertHeadMeta('meta[name="twitter:title"]', { name: 'twitter:title' }, pageTitle);
     upsertHeadMeta('meta[name="twitter:description"]', { name: 'twitter:description' }, desc);
     upsertHeadMeta('meta[name="twitter:image"]', { name: 'twitter:image' }, ogImage);
-  }, [movie, notFound]);
 
-  const availability = useMemo(
-    () =>
-      evaluateEventAvailability(movie, {
-        soldSeats: seatStatusData.soldSeats,
-        activeHeldSeats: seatStatusData.heldSeats,
-        showtime: selectedShowtime,
-      }),
-    [movie, seatStatusData, selectedShowtime]
-  );
+    return () => {
+      const scriptEl = document.getElementById('tm-structured-data');
+      if (scriptEl) scriptEl.remove();
+    };
+  }, [movie, notFound, resolvedVenue, availability]);
 
   if (loading) {
     return (

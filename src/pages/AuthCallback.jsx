@@ -5,8 +5,10 @@ import { AlertCircle, Mail, ArrowRight, Clock } from 'lucide-react';
 import { supabase, initialAuthCallbackState, clearInitialAuthCallbackState } from '../lib/supabase';
 import { consumeAuthReturnPath } from '../services/cartService';
 import Navbar from '../components/Navbar';
+import { usePageSeo } from '../utils/seoUtils';
 
 const AuthCallback = () => {
+  usePageSeo({ title: 'Authenticating | Ticket Mahal', noindex: true });
   const [status, setStatus] = useState('verifying'); // 'verifying' | 'success' | 'error' | 'no_token'
   const [errorMessage, setErrorMessage] = useState('');
   const [isExpired, setIsExpired] = useState(false);

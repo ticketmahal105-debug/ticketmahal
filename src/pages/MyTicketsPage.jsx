@@ -11,10 +11,12 @@ import TicketDetailsModal from '../components/tickets/TicketDetailsModal';
 import TicketsEmptyState from '../components/tickets/TicketsEmptyState';
 import TicketsSkeleton from '../components/tickets/TicketsSkeleton';
 import { evaluateEventAvailability } from '../utils/availabilityUtils';
+import { usePageSeo } from '../utils/seoUtils';
 
 const FILTERS = ['all', 'upcoming', 'past', 'cancelled'];
 
 const MyTicketsPage = () => {
+  usePageSeo({ title: 'My E-Tickets | Ticket Mahal', noindex: true });
   const { user } = useAuth();
   const navigate = useNavigate();
   const [tickets, setTickets] = useState([]);

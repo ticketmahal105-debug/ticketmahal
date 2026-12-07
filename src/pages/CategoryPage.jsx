@@ -18,6 +18,7 @@ import {
   parseFiltersFromUrl,
   buildUpdatedSearchParams
 } from '../utils/eventFilterSort';
+import { usePageSeo } from '../utils/seoUtils';
 
 const allCategoriesList = [
   { id: 'all', name: 'All Categories' },
@@ -85,6 +86,13 @@ export default function CategoryPage() {
   const priceBounds = useMemo(() => extractPriceBoundsAed(allEvents), [allEvents]);
 
   const activeCategoryObj = allCategoriesList.find((c) => c.id === activeTab) || allCategoriesList[0];
+
+  usePageSeo({
+    title: isValidCategory ? `${activeCategoryObj.name} | Ticket Mahal` : 'Page Not Found | Ticket Mahal',
+    description: `Explore upcoming ${activeCategoryObj.name} tickets and experiences across Dubai, Abu Dhabi, and the UAE on Ticket Mahal.`,
+    canonicalPath: isValidCategory ? (normalizedSlug === 'all' ? '/categories' : `/category/${normalizedSlug}`) : undefined,
+    noindex: !isValidCategory,
+  });
 
   const categoryScopedEvents = useMemo(() => {
     const cleanQ = sanitizeSearchQuery(searchQuery).toLowerCase();

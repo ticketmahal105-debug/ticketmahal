@@ -1,8 +1,11 @@
 import fs from 'fs';
 import path from 'path';
-import { getEventFromStore } from '../server/services/persistenceService.js';
+import { getEventFromStore, getAllVenuesFromStore } from '../server/services/persistenceService.js';
 import { getSupabaseAdmin } from '../server/services/fulfillmentService.js';
 import { dummyMovies } from '../src/data/dummyMovies.js';
+import { resolveVenueDetails } from '../src/data/verifiedVenues.js';
+import { evaluateEventAvailability } from '../src/utils/availabilityUtils.js';
+import { buildEventStructuredData } from '../src/utils/seoUtils.js';
 import {
   PRODUCTION_ORIGIN,
   DEFAULT_PUBLIC_POSTER,
@@ -44,7 +47,7 @@ export async function resolvePublicEventForMeta(rawSlug) {
     try {
       const bySlug = await supabase
         .from('events')
-        .select('id, slug, event_name, short_description, description, event_image, venue_name, city, category, status, seo_title, seo_description')
+        .select('id, slug, event_name, short_description, description, event_image, venue_name, city, category, status, seo_title, seo_description, event_date, start_time, end_time, starting_price, organizer, ticket_types(*)')
         .eq('slug', slug)
         .maybeSingle();
 
@@ -53,7 +56,7 @@ export async function resolvePublicEventForMeta(rawSlug) {
       } else {
         const byId = await supabase
           .from('events')
-          .select('id, slug, event_name, short_description, description, event_image, venue_name, city, category, status, seo_title, seo_description')
+          .select('id, slug, event_name, short_description, description, event_image, venue_name, city, category, status, seo_title, seo_description, event_date, start_time, end_time, starting_price, organizer, ticket_types(*)')
           .eq('id', slug)
           .maybeSingle();
         if (!byId.error && byId.data) {
@@ -105,6 +108,10 @@ export function buildEventMetaPayload(event, fallbackSlug = '') {
   const description = buildCleanEventDescription(event, 200);
   const image = ensureAbsoluteHttpsImage(event.event_image || event.image);
   const url = buildPublicEventUrl(event);
+  const liveVenues = getAllVenuesFromStore();
+  const venueDetails = resolveVenueDetails(event, liveVenues);
+  const availability = evaluateEventAvailability(event);
+  const structuredData = buildEventStructuredData(event, venueDetails, availability);
 
   return {
     isEventFound: true,
@@ -115,25 +122,29 @@ export function buildEventMetaPayload(event, fallbackSlug = '') {
     url,
     type: 'website',
     siteName: 'Ticket Mahal',
+    structuredData,
   };
 }
 
 /**
- * Strips conflicting static SEO/OG/Twitter/canonical tags and injects clean event-specific head metadata.
+ * Strips conflicting static SEO/OG/Twitter/canonical/JSON-LD tags and injects clean event-specific head metadata.
  */
 export function injectMetaIntoHtml(templateHtml, meta) {
   const cleanedHead = templateHtml
     .replace(/<title\b[^>]*>[\s\S]*?<\/title>\s*/gi, '')
     .replace(/<link\b[^>]*?rel=["']canonical["'][^>]*\/?>\s*/gi, '')
+    .replace(/<script\b[^>]*?type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>\s*/gi, '')
     .replace(
-      /<meta\b[^>]*?(?:property=["']og:[^"']*["']|name=["'](?:description|twitter:[^"']*)["'])[^>]*\/?>\s*/gi,
+      /<meta\b[^>]*?(?:property=["']og:[^"']*["']|name=["'](?:description|robots|twitter:[^"']*)["'])[^>]*\/?>\s*/gi,
       ''
     );
 
-  const metaBlock = [
+  const metaLines = [
     `  <title>${escapeHtmlAttr(meta.title)}</title>`,
     `  <meta name="description" content="${escapeHtmlAttr(meta.description)}" />`,
-    `  <link rel="canonical" href="${escapeHtmlAttr(meta.url)}" />`,
+    ...(meta.isEventFound
+      ? [`  <link rel="canonical" href="${escapeHtmlAttr(meta.url)}" />`]
+      : [`  <meta name="robots" content="noindex, nofollow" />`]),
     `  <meta property="og:title" content="${escapeHtmlAttr(meta.title)}" />`,
     `  <meta property="og:description" content="${escapeHtmlAttr(meta.description)}" />`,
     `  <meta property="og:image" content="${escapeHtmlAttr(meta.image)}" />`,
@@ -145,7 +156,14 @@ export function injectMetaIntoHtml(templateHtml, meta) {
     `  <meta name="twitter:title" content="${escapeHtmlAttr(meta.title)}" />`,
     `  <meta name="twitter:description" content="${escapeHtmlAttr(meta.description)}" />`,
     `  <meta name="twitter:image" content="${escapeHtmlAttr(meta.image)}" />`,
-  ].join('\n');
+  ];
+
+  if (meta.structuredData) {
+    const safeJson = JSON.stringify(meta.structuredData).replace(/</g, '\\u003c');
+    metaLines.push(`  <script id="tm-structured-data" type="application/ld+json">${safeJson}</script>`);
+  }
+
+  const metaBlock = metaLines.join('\n');
 
   if (/<\/head>/i.test(cleanedHead)) {
     return cleanedHead.replace(/<\/head>/i, `${metaBlock}\n</head>`);

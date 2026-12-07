@@ -4,11 +4,12 @@ import { ChevronLeft, ShoppingBag } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import CartContent from '../components/cart/CartContent';
+import { usePageSeo } from '../utils/seoUtils';
 
 export default function CartPage() {
+  usePageSeo({ title: 'Your Ticket Cart | Ticket Mahal', noindex: true });
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = 'Your Ticket Cart | Ticket Mahal';
   }, []);
 
   return (

@@ -27,8 +27,10 @@ import {
   buildUpdatedSearchParams
 } from '../utils/eventFilterSort';
 import { formatGstDate, formatGstTime } from '../utils/dateUtils';
+import { usePageSeo } from '../utils/seoUtils';
 
 export default function SearchResultsPage() {
+  usePageSeo({ title: 'Search Events | Ticket Mahal', noindex: true });
   const { t, i18n } = useTranslation();
   const isRtl = i18n.language?.startsWith('ar');
   const { formatPrice } = useCurrency();

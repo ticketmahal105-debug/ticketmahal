@@ -11,6 +11,7 @@ import {
 } from '../server/services/cartService.js';
 import { getSupabaseClient } from '../server/services/fulfillmentService.js';
 import { logActivity } from '../server/services/activityService.js';
+import { requireStaffPermission } from '../server/services/adminAuthService.js';
 
 /**
  * Extracts verified authenticated Supabase user from Bearer JWT header (never trusts raw unverified body userId).
@@ -42,6 +43,8 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       if (req.query?.admin === '1') {
+        const authCheck = await requireStaffPermission(req, res, 'view_bookings');
+        if (!authCheck.authorized) return;
         return res.status(200).json({
           success: true,
           ...getAdminReservationsSnapshot()

@@ -8,6 +8,8 @@ import { useCurrency } from '../context/CurrencyContext';
 import { useLocationContext } from '../context/LocationContext';
 import { useCart } from '../context/CartContext';
 import { searchEvents, highlightMatch, sanitizeSearchQuery, MAX_SEARCH_QUERY_LENGTH } from '../services/searchService';
+import { isSafeRelativeRedirectPath } from '../utils/cancellationUtils';
+import { isStaffRole, canAccessAdminPath } from '../utils/rbacUtils';
 import AuthModal from './auth/AuthModal';
 import UserMenu from './UserMenu';
 import LanguageCurrencySelector from './LanguageCurrencySelector';
@@ -32,7 +34,7 @@ const Navbar = () => {
 
   const { t, i18n } = useTranslation();
   const isRtl = i18n.language?.startsWith('ar');
-  const { user, loading } = useAuth();
+  const { user, loading, staffProfile, staffLoading } = useAuth();
   const { formatPrice } = useCurrency();
   const { selectedLocation, setSelectedLocation, locations } = useLocationContext();
   const { cart, remainingSeconds, openDrawer } = useCart();
@@ -106,8 +108,9 @@ const Navbar = () => {
   // Handle auto-open auth modal from protected routes and preserve return path
   useEffect(() => {
     if (location.state?.openAuth && !user && !loading) {
-      if (location.state?.from?.pathname) {
-        setReturnPath(location.state.from.pathname + (location.state.from.search || ''));
+      const candidate = (location.state?.from?.pathname || '') + (location.state?.from?.search || '');
+      if (isSafeRelativeRedirectPath(candidate)) {
+        setReturnPath(candidate);
       }
       setAuthOpen(true);
       // Clear the state so it doesn't reopen on refresh
@@ -115,14 +118,27 @@ const Navbar = () => {
     }
   }, [location, user, loading, navigate]);
 
-  // Once authenticated, redirect back to the intended ticket/destination route
+  // Once authenticated, redirect back to the intended destination (only redirect back to /admin if verified permitted staff)
   useEffect(() => {
     if (user && returnPath) {
-      const destination = returnPath;
+      if (returnPath.startsWith('/admin')) {
+        if (staffLoading) return;
+        const allowedAdmin = Boolean(
+          staffProfile &&
+          isStaffRole(staffProfile.role) &&
+          !staffProfile.is_disabled &&
+          canAccessAdminPath(staffProfile, returnPath)
+        );
+        const destination = allowedAdmin ? returnPath : '/';
+        setReturnPath(null);
+        navigate(destination, { replace: true });
+        return;
+      }
+      const destination = isSafeRelativeRedirectPath(returnPath) ? returnPath : '/';
       setReturnPath(null);
       navigate(destination, { replace: true });
     }
-  }, [user, returnPath, navigate]);
+  }, [user, returnPath, staffLoading, staffProfile, navigate]);
 
   // Close dropdowns on click outside
   useEffect(() => {

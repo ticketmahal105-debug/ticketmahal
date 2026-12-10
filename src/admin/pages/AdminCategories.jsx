@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Plus, Search, Edit, Trash2, CheckCircle2, XCircle, AlertCircle, ArrowUp, ArrowDown, Film, Music, Smile, Compass, Theater, Sun, Layers } from 'lucide-react';
+import { adminFetch } from '../../utils/adminApi';
 
 const AdminCategories = () => {
   const [categories, setCategories] = useState([]);
@@ -77,7 +78,7 @@ const AdminCategories = () => {
         ...formData
       };
 
-      const res = await fetch('/api/admin-categories', {
+      const res = await adminFetch('/api/admin-categories', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -106,7 +107,7 @@ const AdminCategories = () => {
     if (!confirmed) return;
 
     try {
-      const res = await fetch('/api/admin-categories', {
+      const res = await adminFetch('/api/admin-categories', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: cat.id })
@@ -132,7 +133,7 @@ const AdminCategories = () => {
     setCategories(updated);
 
     try {
-      await fetch('/api/admin-categories', {
+      await adminFetch('/api/admin-categories', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'reorder', categories: updated })

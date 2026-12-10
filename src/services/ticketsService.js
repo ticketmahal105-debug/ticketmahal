@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { getStaffAuthHeaders } from '../utils/adminApi';
 
 /**
  * Saves tickets locally so they are guaranteed to appear immediately in My Tickets
@@ -84,7 +85,8 @@ export const getUserTickets = async (userId) => {
 export const getAllTicketsAdmin = async () => {
   let serverTickets = [];
   try {
-    const res = await fetch('/api/admin-bookings');
+    const headers = await getStaffAuthHeaders();
+    const res = await fetch('/api/admin-bookings', { headers });
     const contentType = res.headers.get('content-type') || '';
     if (res.ok && contentType.includes('application/json')) {
       const json = await res.json();

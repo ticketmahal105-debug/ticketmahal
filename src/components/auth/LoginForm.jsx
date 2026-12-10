@@ -1,7 +1,11 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import PasswordField from './PasswordField';
 import AuthMessage from './AuthMessage';
+
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOCKOUT_MS = 5 * 60 * 1000;
+const RATE_STORAGE_KEY = 'tm_login_guard';
 
 const LoginForm = ({ onSwitchToSignup, onSwitchToForgot, onSuccess }) => {
   const { signIn, signInWithGoogle } = useAuth();
@@ -9,6 +13,16 @@ const LoginForm = ({ onSwitchToSignup, onSwitchToForgot, onSuccess }) => {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [lockedUntilMs, setLockedUntilMs] = useState(0);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(RATE_STORAGE_KEY) || '{}');
+      if (saved.lockedUntilMs && saved.lockedUntilMs > Date.now()) {
+        setLockedUntilMs(saved.lockedUntilMs);
+      }
+    } catch (_) {}
+  }, []);
 
   const handleGoogleSignIn = async () => {
     try {
@@ -24,28 +38,65 @@ const LoginForm = ({ onSwitchToSignup, onSwitchToForgot, onSuccess }) => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+
+    const now = Date.now();
+    if (lockedUntilMs > now) {
+      const secs = Math.ceil((lockedUntilMs - now) / 1000);
+      setError(`Too many unsuccessful sign-in attempts. Please wait ${secs} seconds before trying again.`);
+      return;
+    }
+
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
     setLoading(true);
-
-    const normalizedEmail = (email || '').trim();
-
     try {
-      const { error: signInError } = await signIn(normalizedEmail, password);
-      
+      const { data, error: signInError } = await signIn(normalizedEmail, password);
+
       if (signInError) {
+        let nextAttempts = 1;
+        try {
+          const prev = JSON.parse(sessionStorage.getItem(RATE_STORAGE_KEY) || '{}');
+          nextAttempts = (prev.attempts || 0) + 1;
+          const nextLock = nextAttempts >= MAX_LOGIN_ATTEMPTS ? now + LOCKOUT_MS : 0;
+          sessionStorage.setItem(RATE_STORAGE_KEY, JSON.stringify({ attempts: nextAttempts, lockedUntilMs: nextLock }));
+          if (nextLock) setLockedUntilMs(nextLock);
+        } catch (_) {}
+
+        fetch('/api/admin-bookings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'log_auth_event', eventType: 'login_failed', email: normalizedEmail }),
+        }).catch(() => {});
+
         const msg = (signInError.message || '').toLowerCase();
-        if (
-          msg.includes('invalid') || 
-          msg.includes('credentials') || 
-          msg.includes('grant') || 
-          signInError.status === 400
-        ) {
-          throw new Error('Incorrect email or password. Please check your details and try again.');
+        if (msg.includes('rate') || msg.includes('too many')) {
+          throw new Error('Too many login attempts. Please wait a few minutes and try again.');
         } else if (msg.includes('not confirmed') || msg.includes('unconfirmed')) {
-          throw new Error('Please verify your email before signing in.');
+          throw new Error('Please verify your email address before signing in.');
         }
+        // Generic non-enumerating credential error (never exposes whether account is admin or registered)
         throw new Error('Incorrect email or password. Please check your details and try again.');
       }
-      
+
+      try {
+        sessionStorage.removeItem(RATE_STORAGE_KEY);
+      } catch (_) {}
+
+      if (data?.session?.access_token) {
+        fetch('/api/admin-bookings', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${data.session.access_token}`,
+          },
+          body: JSON.stringify({ action: 'log_auth_event', eventType: 'login_success' }),
+        }).catch(() => {});
+      }
+
       onSuccess?.();
     } catch (err) {
       setError(err.message || 'Incorrect email or password. Please check your details and try again.');

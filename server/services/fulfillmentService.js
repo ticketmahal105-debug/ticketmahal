@@ -311,7 +311,7 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
     }
 
     const data = await res.json();
-    return { sent: true, messageId: data.id };
+    return { sent: true, id: data.id, messageId: data.id };
   } catch (err) {
     return { sent: false, error: err.message };
   }

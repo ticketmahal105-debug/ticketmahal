@@ -1,19 +1,53 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Search, Eye, FileSpreadsheet, Clock, ShoppingBag } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  Search, Eye, FileSpreadsheet, Download, Clock, ShoppingBag, ChevronLeft, ChevronRight
+} from 'lucide-react';
 import { getAllBookingsAdmin } from '../../services/bookingsService';
 import { getAdminEvents } from '../../services/eventsService';
-import { exportTicketMahalFullReport } from '../../utils/excelReportGenerator';
-import { formatGstDateTime } from '../../utils/dateUtils';
+import { exportTicketMahalFullReport, exportBookingsToCsv } from '../../utils/excelReportGenerator';
+import { formatGstDateTime, formatGstDate } from '../../utils/dateUtils';
+import { formatAed } from '../../utils/pricingUtils';
+import { adminFetch } from '../../utils/adminApi';
+import { useAuth } from '../../hooks/useAuth';
+import { hasPermission } from '../../utils/rbacUtils';
+
+const PAGE_SIZE = 20;
 
 const AdminBookings = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { staffProfile } = useAuth();
+  const canExport = hasPermission(staffProfile, 'export_customer_data');
+
   const [bookings, setBookings] = useState([]);
-  const [reservations, setReservations] = useState({ activeCartsCount: 0, expiredCartsCount: 0, reservedSeatsCount: 0, carts: [] });
+  const [allTickets, setAllTickets] = useState([]);
+  const [allActivities, setAllActivities] = useState([]);
+  const [checkIns, setCheckIns] = useState([]);
+  const [eventsList, setEventsList] = useState([]);
+  const [reservations, setReservations] = useState({
+    activeCartsCount: 0,
+    expiredCartsCount: 0,
+    reservedSeatsCount: 0,
+    carts: [],
+  });
   const [viewMode, setViewMode] = useState('bookings'); // 'bookings' | 'reservations'
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
+
+  const [search, setSearch] = useState(searchParams.get('q') || '');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [eventFilter, setEventFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [datePreset, setDatePreset] = useState('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [sortBy, setSortBy] = useState('newest');
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    const q = searchParams.get('q');
+    if (q !== null) setSearch(q);
+  }, [searchParams]);
 
   useEffect(() => {
     fetchBookings();
@@ -21,12 +55,20 @@ const AdminBookings = () => {
 
   const fetchBookings = async () => {
     setLoading(true);
-    const { data, error } = await getAllBookingsAdmin();
+    const [{ data, meta, error }, { data: evData }] = await Promise.all([
+      getAllBookingsAdmin(),
+      getAdminEvents({ adminScope: true }),
+    ]);
     if (!error) {
       setBookings(data || []);
+      setAllTickets(meta?.tickets || []);
+      setAllActivities(meta?.activities || []);
+      setCheckIns(meta?.checkIns || []);
     }
+    if (Array.isArray(evData)) setEventsList(evData);
+
     try {
-      const res = await fetch('/api/cart?admin=1');
+      const res = await adminFetch('/api/cart?admin=1');
       if (res.ok) {
         const json = await res.json();
         if (json.success) {
@@ -34,7 +76,7 @@ const AdminBookings = () => {
             activeCartsCount: json.activeCartsCount || 0,
             expiredCartsCount: json.expiredCartsCount || 0,
             reservedSeatsCount: json.reservedSeatsCount || 0,
-            carts: json.carts || []
+            carts: json.carts || [],
           });
         }
       }
@@ -42,78 +84,157 @@ const AdminBookings = () => {
     setLoading(false);
   };
 
-  const filteredBookings = bookings.filter((b) => {
-    const custName = `${b.profiles?.first_name || ''} ${b.profiles?.last_name || ''}`.toLowerCase();
-    const custEmail = (b.profiles?.email || '').toLowerCase();
-    const eventName = (b.events?.event_name || '').toLowerCase();
-    const bookingNum = (b.booking_number || '').toLowerCase();
-    
-    const query = search.toLowerCase();
-    const matchesSearch = custName.includes(query) || 
-                          custEmail.includes(query) || 
-                          eventName.includes(query) || 
-                          bookingNum.includes(query);
-                          
-    const matchesStatus = statusFilter === 'all' 
-      ? true 
-      : statusFilter === 'demo' 
-        ? (b.payment_status === 'demo_paid' || b.payment_provider === 'demo' || b.payment_mode === 'demo')
-        : statusFilter === 'real_paid'
-          ? (b.payment_status === 'paid' && b.payment_provider !== 'demo' && b.payment_mode !== 'demo')
-          : b.booking_status?.toLowerCase() === statusFilter.toLowerCase();
-    
-    return matchesSearch && matchesStatus;
-  });
+  const isDemoBooking = (b) =>
+    b.payment_status === 'demo_paid' || b.payment_provider === 'demo' || b.payment_mode === 'demo';
 
-  const isDemoBooking = (b) => {
-    return b.payment_status === 'demo_paid' || b.payment_provider === 'demo' || b.payment_mode === 'demo';
-  };
+  // Map booking_number -> ticket numbers for ticket ID search
+  const ticketNumbersByBooking = useMemo(() => {
+    const map = new Map();
+    allTickets.forEach((t) => {
+      const ref = t.booking_reference || t.booking_id;
+      if (!ref) return;
+      const arr = map.get(ref) || [];
+      if (t.ticket_number) arr.push(t.ticket_number.toLowerCase());
+      map.set(ref, arr);
+    });
+    return map;
+  }, [allTickets]);
+
+  const availableCategories = useMemo(() => {
+    const set = new Set();
+    bookings.forEach((b) => {
+      const cat = b.ticket_category || b.ticket_type || b.events?.category;
+      if (cat) set.add(cat);
+    });
+    return Array.from(set);
+  }, [bookings]);
+
+  const filteredBookings = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const now = new Date();
+
+    const matched = bookings.filter((b) => {
+      const custName = (b.customer_name || `${b.profiles?.first_name || ''} ${b.profiles?.last_name || ''}`).toLowerCase();
+      const custEmail = (b.customer_email || b.profiles?.email || '').toLowerCase();
+      const custPhone = (b.customer_phone || b.profiles?.phone || '').toLowerCase();
+      const eventName = (b.events?.event_name || '').toLowerCase();
+      const bookingNum = (b.booking_number || '').toLowerCase();
+      const payRef = (b.payment_ref || b.order_ref || '').toLowerCase();
+      const ticketIds = ticketNumbersByBooking.get(b.booking_number) || [];
+
+      const matchesSearch =
+        !query ||
+        bookingNum.includes(query) ||
+        custName.includes(query) ||
+        custEmail.includes(query) ||
+        custPhone.includes(query) ||
+        eventName.includes(query) ||
+        payRef.includes(query) ||
+        ticketIds.some((tid) => tid.includes(query));
+
+      if (!matchesSearch) return false;
+
+      const matchesStatus =
+        statusFilter === 'all'
+          ? true
+          : statusFilter === 'demo'
+            ? isDemoBooking(b)
+            : statusFilter === 'real_paid'
+              ? !isDemoBooking(b) && b.payment_status === 'paid'
+              : statusFilter === 'cancel_requests'
+                ? b.cancellation_status === 'requested' && b.booking_status !== 'cancelled'
+                : b.booking_status?.toLowerCase() === statusFilter.toLowerCase() ||
+                  b.payment_status?.toLowerCase() === statusFilter.toLowerCase();
+      if (!matchesStatus) return false;
+
+      if (eventFilter !== 'all' && b.event_id !== eventFilter && b.events?.id !== eventFilter) {
+        return false;
+      }
+
+      if (categoryFilter !== 'all') {
+        const bCat = b.ticket_category || b.ticket_type || b.events?.category || '';
+        if (bCat !== categoryFilter) return false;
+      }
+
+      const ts = new Date(b.purchased_at || b.confirmed_at || b.created_at || 0);
+      if (datePreset === 'today' && ts.toDateString() !== now.toDateString()) return false;
+      if (datePreset === '7days') {
+        const cutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        if (ts < cutoff) return false;
+      }
+      if (datePreset === '30days') {
+        const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+        if (ts < cutoff) return false;
+      }
+      if (datePreset === 'custom') {
+        if (dateFrom && ts < new Date(dateFrom)) return false;
+        if (dateTo && ts > new Date(`${dateTo}T23:59:59`)) return false;
+      }
+
+      return true;
+    });
+
+    return matched.sort((a, b) => {
+      if (sortBy === 'oldest') {
+        return new Date(a.purchased_at || a.created_at || 0) - new Date(b.purchased_at || b.created_at || 0);
+      }
+      if (sortBy === 'highest_total') {
+        return Number(b.total_amount || 0) - Number(a.total_amount || 0);
+      }
+      if (sortBy === 'lowest_total') {
+        return Number(a.total_amount || 0) - Number(b.total_amount || 0);
+      }
+      if (sortBy === 'event_date') {
+        return String(a.events?.event_date || '').localeCompare(String(b.events?.event_date || ''));
+      }
+      return new Date(b.purchased_at || b.confirmed_at || b.created_at || 0) - new Date(a.purchased_at || a.confirmed_at || a.created_at || 0);
+    });
+  }, [bookings, search, statusFilter, eventFilter, categoryFilter, datePreset, dateFrom, dateTo, sortBy, ticketNumbersByBooking]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredBookings.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedBookings = filteredBookings.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, statusFilter, eventFilter, categoryFilter, datePreset, dateFrom, dateTo, sortBy]);
 
   const getStatusBadge = (status, b) => {
-    if (isDemoBooking(b)) {
-      return 'bg-amber-50 text-amber-800 border-amber-300';
-    }
-    switch (status?.toLowerCase()) {
-      case 'confirmed':
-      case 'completed':
-        return 'bg-green-50 text-green-700 border-green-200';
-      case 'pending':
-        return 'bg-amber-50 text-amber-700 border-amber-200';
-      case 'cancelled':
-      case 'payment_failed':
-      case 'failed':
-        return 'bg-red-50 text-red-700 border-red-200';
-      case 'refunded':
-        return 'bg-ticket-cream text-ticket-muted border-gray-300';
-      default:
-        return 'bg-beige/20 text-ticket-charcoal/60 border-ticket-beige/40';
-    }
+    if (status?.toLowerCase() === 'cancelled') return 'bg-red-50 text-red-700 border-red-200';
+    if (status?.toLowerCase() === 'refunded' || b.refund_status === 'demo_refunded') return 'bg-neutral-100 text-neutral-700 border-neutral-300';
+    if (isDemoBooking(b)) return 'bg-amber-50 text-amber-800 border-amber-300';
+    if (status?.toLowerCase() === 'confirmed' || status?.toLowerCase() === 'completed') return 'bg-green-50 text-green-700 border-green-200';
+    if (status?.toLowerCase() === 'pending') return 'bg-amber-50 text-amber-700 border-amber-200';
+    return 'bg-beige/20 text-ticket-charcoal/60 border-ticket-beige/40';
   };
 
-  const handleExportExcel = async () => {
-    const { data: allEvents } = await getAdminEvents();
-    let allTickets = [];
-    if (typeof window !== 'undefined') {
-      try {
-        allTickets = JSON.parse(localStorage.getItem('tm_local_tickets') || '[]');
-      } catch (_) {}
-    }
-
+  const handleExportExcel = () => {
+    if (!canExport) return;
+    const filteredBookingRefs = new Set(filteredBookings.map((b) => b.booking_number));
+    const filteredTickets = allTickets.filter((t) => filteredBookingRefs.has(t.booking_reference || t.booking_id));
     exportTicketMahalFullReport({
-      bookings: bookings || [],
-      tickets: allTickets,
+      bookings: filteredBookings,
+      tickets: filteredTickets,
       customers: [],
-      events: allEvents || [],
-      activities: []
+      events: eventsList,
+      activities: allActivities,
+      checkIns,
     });
+  };
+
+  const handleExportCsv = () => {
+    if (!canExport) return;
+    exportBookingsToCsv(filteredBookings);
   };
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-playfair text-3xl font-semibold text-ticket-charcoal tracking-wide mb-1">Bookings Management</h1>
-          <p className="text-ticket-charcoal/60 text-sm">View, track, and manage all customer bookings and transaction states.</p>
+          <h1 className="font-playfair text-3xl font-semibold text-ticket-charcoal tracking-wide mb-1">Orders & Bookings Management</h1>
+          <p className="text-ticket-charcoal/60 text-sm">
+            Central ledger in Asia/Dubai (GST) timezone. Showing {filteredBookings.length} matching order(s).
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
@@ -128,22 +249,35 @@ const AdminBookings = () => {
             <Clock size={15} />
             <span>
               {viewMode === 'reservations'
-                ? 'Back to Confirmed Bookings'
+                ? 'Back to Orders'
                 : `Active Cart Holds (${reservations.activeCartsCount})`}
             </span>
           </button>
 
-          <button
-            onClick={handleExportExcel}
-            className="px-5 py-2.5 bg-ticket-burgundy text-white hover:bg-[#601822] font-bold rounded-2xl shadow-sm text-xs uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer"
-          >
-            <FileSpreadsheet size={16} />
-            Export to Excel (.xlsx)
-          </button>
+          {canExport && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="px-4 py-2.5 bg-white border border-ticket-beige hover:border-ticket-burgundy text-ticket-charcoal font-bold rounded-2xl text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <Download size={15} />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="px-5 py-2.5 bg-ticket-burgundy text-white hover:bg-[#601822] font-bold rounded-2xl shadow-sm text-xs uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer"
+              >
+                <FileSpreadsheet size={16} />
+                Export Excel (.xlsx)
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Live Cart & Reservation Summary Strip (Separate from confirmed sales/revenue) */}
+      {/* Live Cart & Reservation Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-ticket-white border border-ticket-beige/70 rounded-2xl p-4 flex items-center justify-between">
           <div>
@@ -232,131 +366,246 @@ const AdminBookings = () => {
           </div>
         </div>
       ) : (
-      <>
+        <>
+          {/* Multi-Dimensional Filter Panel */}
+          <div className="flex flex-col gap-3 bg-ticket-white p-4 border border-ticket-beige/60 rounded-3xl shadow-sm">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="relative md:col-span-2">
+                <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-ticket-charcoal/40" />
+                <input
+                  type="text"
+                  placeholder="Search booking #, ticket ID, name, email, mobile, gateway ref..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-full pl-11 pr-4 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-full text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
+                />
+              </div>
 
-      {/* Filter panel */}
-      <div className="flex flex-col md:flex-row gap-4 justify-between items-center bg-ticket-white p-4 border border-ticket-beige/60 rounded-3xl shadow-sm">
-        <div className="relative w-full md:max-w-md">
-          <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-ticket-charcoal/40" />
-          <input
-            type="text"
-            placeholder="Search booking #, customer, or event..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-11 pr-4 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-full text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all placeholder:text-ticket-charcoal/30 text-ticket-charcoal"
-          />
-        </div>
-        <div className="flex gap-2 w-full md:w-auto overflow-x-auto py-1">
-          {[
-            { id: 'all', label: 'All' },
-            { id: 'real_paid', label: 'Real Paid' },
-            { id: 'demo', label: 'DEMO' },
-            { id: 'pending', label: 'Pending' },
-            { id: 'cancelled', label: 'Cancelled' },
-            { id: 'refunded', label: 'Refunded' }
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border whitespace-nowrap transition-all ${
-                statusFilter === tab.id
-                  ? 'bg-ticket-burgundy text-white border-ticket-burgundy shadow-sm'
-                  : 'bg-ticket-white text-ticket-charcoal/60 border-ticket-beige/60 hover:bg-ticket-ivory'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Data Table */}
-      {loading ? (
-        <div className="flex justify-center py-20">
-          <div className="w-8 h-8 border-2 border-ticket-gold/30 border-t-ticket-burgundy rounded-full animate-spin" />
-        </div>
-      ) : filteredBookings.length === 0 ? (
-        <div className="text-center py-20 bg-ticket-white border border-ticket-beige/60 rounded-3xl shadow-sm">
-          <p className="text-ticket-charcoal/60 text-sm">No bookings found.</p>
-        </div>
-      ) : (
-        <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="min-w-[1050px] w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-ticket-beige/40 bg-ticket-ivory/30 text-ticket-charcoal/50 text-xs font-semibold uppercase tracking-wider">
-                  <th className="px-6 py-4 whitespace-nowrap">Booking Ref</th>
-                  <th className="px-6 py-4 whitespace-nowrap">Customer</th>
-                  <th className="px-6 py-4 whitespace-nowrap">Event</th>
-                  <th className="px-6 py-4 whitespace-nowrap text-center">Tickets</th>
-                  <th className="px-6 py-4 whitespace-nowrap text-right">Total</th>
-                  <th className="px-6 py-4 whitespace-nowrap text-center">Status</th>
-                  <th className="px-6 py-4 whitespace-nowrap">Purchased At</th>
-                  <th className="px-6 py-4 text-right whitespace-nowrap">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-beige/25">
-                {filteredBookings.map((b) => (
-                  <tr key={b.id} className="hover:bg-ivory/10 transition-colors">
-                    <td className="px-6 py-4 font-semibold text-ticket-charcoal text-sm whitespace-nowrap align-middle">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono">{b.booking_number}</span>
-                        {isDemoBooking(b) ? (
-                          <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
-                            DEMO
-                          </span>
-                        ) : b.payment_status === 'paid' ? (
-                          <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap">
-                            REAL PAID
-                          </span>
-                        ) : null}
-                      </div>
-                      {b.payment_ref && (
-                        <div className="text-[11px] font-mono text-ticket-charcoal/40 font-normal">
-                          {b.payment_ref}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap align-middle">
-                      <div className="text-sm font-medium text-ticket-charcoal">
-                        {b.customer_name || `${b.profiles?.first_name || ''} ${b.profiles?.last_name || ''}`.trim() || 'Valued Guest'}
-                      </div>
-                      <div className="text-xs text-ticket-charcoal/50">{b.customer_email || b.profiles?.email || '—'}</div>
-                    </td>
-                    <td className="px-6 py-4 text-sm text-ticket-charcoal/80 whitespace-nowrap align-middle">
-                      {b.events?.event_name || 'Ticket Mahal Event'}
-                    </td>
-                    <td className="px-6 py-4 text-sm font-semibold font-mono text-ticket-charcoal text-center whitespace-nowrap align-middle">
-                      {b.ticket_quantity || b.quantity || 1}
-                    </td>
-                    <td className="px-6 py-4 text-sm font-bold text-ticket-charcoal font-mono text-right whitespace-nowrap align-middle">
-                      AED {Number(b.total_amount || b.total_price || 0).toLocaleString()}
-                    </td>
-                    <td className="px-6 py-4 text-xs font-semibold text-center whitespace-nowrap align-middle">
-                      <span className={`inline-flex items-center justify-center px-3 py-1 rounded-full border whitespace-nowrap shadow-2xs ${getStatusBadge(b.booking_status, b)}`}>
-                        {isDemoBooking(b) ? 'Demo Booking' : (b.booking_status || 'Pending')}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-xs font-medium text-ticket-charcoal/70 whitespace-nowrap align-middle">
-                      {formatGstDateTime(b.purchased_at || b.confirmed_at || b.created_at)}
-                    </td>
-                    <td className="px-6 py-4 text-right whitespace-nowrap align-middle">
-                      <button
-                        onClick={() => navigate(`/admin/bookings/${b.booking_number}`)}
-                        className="p-2 border border-ticket-beige hover:border-ticket-burgundy hover:text-ticket-burgundy text-ticket-charcoal/60 rounded-xl transition-all cursor-pointer inline-flex items-center justify-center"
-                        title="View Details"
-                      >
-                        <Eye size={16} />
-                      </button>
-                    </td>
-                  </tr>
+              <select
+                value={eventFilter}
+                onChange={(e) => setEventFilter(e.target.value)}
+                className="px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-full text-xs font-semibold outline-none"
+              >
+                <option value="all">All Events</option>
+                {eventsList.map((ev) => (
+                  <option key={ev.id} value={ev.id}>{ev.event_name}</option>
                 ))}
-              </tbody>
-            </table>
+              </select>
+
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-full text-xs font-semibold outline-none"
+              >
+                <option value="newest">Sort: Purchase Date (Newest)</option>
+                <option value="oldest">Sort: Purchase Date (Oldest)</option>
+                <option value="highest_total">Sort: Highest Total</option>
+                <option value="lowest_total">Sort: Lowest Total</option>
+                <option value="event_date">Sort: Event Date</option>
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex gap-1.5 overflow-x-auto py-1">
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'real_paid', label: 'Real Paid' },
+                  { id: 'demo', label: 'DEMO' },
+                  { id: 'cancel_requests', label: 'Cancel Requests' },
+                  { id: 'confirmed', label: 'Confirmed' },
+                  { id: 'pending', label: 'Pending' },
+                  { id: 'cancelled', label: 'Cancelled' },
+                  { id: 'refunded', label: 'Refunded' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider border whitespace-nowrap transition-all ${
+                      statusFilter === tab.id
+                        ? 'bg-ticket-burgundy text-white border-ticket-burgundy shadow-sm'
+                        : 'bg-ticket-white text-ticket-charcoal/60 border-ticket-beige/60 hover:bg-ticket-ivory'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {availableCategories.length > 0 && (
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="px-3 py-1.5 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-xs font-semibold outline-none"
+                  >
+                    <option value="all">All Categories</option>
+                    {availableCategories.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                )}
+
+                <select
+                  value={datePreset}
+                  onChange={(e) => setDatePreset(e.target.value)}
+                  className="px-3 py-1.5 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-xs font-semibold outline-none"
+                >
+                  <option value="all">All Purchase Dates</option>
+                  <option value="today">Today</option>
+                  <option value="7days">Last 7 Days</option>
+                  <option value="30days">Last 30 Days</option>
+                  <option value="custom">Custom Range</option>
+                </select>
+
+                {datePreset === 'custom' && (
+                  <>
+                    <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="px-2 py-1 border border-ticket-beige rounded-lg text-xs" />
+                    <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="px-2 py-1 border border-ticket-beige rounded-lg text-xs" />
+                  </>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
-      </>
+
+          {/* Orders Data Table */}
+          {loading ? (
+            <div className="flex justify-center py-20">
+              <div className="w-8 h-8 border-2 border-ticket-gold/30 border-t-ticket-burgundy rounded-full animate-spin" />
+            </div>
+          ) : paginatedBookings.length === 0 ? (
+            <div className="text-center py-20 bg-ticket-white border border-ticket-beige/60 rounded-3xl shadow-sm">
+              <p className="text-ticket-charcoal/60 text-sm">No bookings found matching the selected criteria.</p>
+            </div>
+          ) : (
+            <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="min-w-[1250px] w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-ticket-beige/40 bg-ticket-ivory/30 text-ticket-charcoal/50 text-[11px] font-semibold uppercase tracking-wider">
+                      <th className="px-5 py-4 whitespace-nowrap">Booking Ref</th>
+                      <th className="px-5 py-4 whitespace-nowrap">Customer & Mobile</th>
+                      <th className="px-5 py-4 whitespace-nowrap">Event & Event Date</th>
+                      <th className="px-5 py-4 whitespace-nowrap">Seats / Qty</th>
+                      <th className="px-5 py-4 whitespace-nowrap text-right">Pricing Breakdown</th>
+                      <th className="px-5 py-4 whitespace-nowrap text-right">Total</th>
+                      <th className="px-5 py-4 whitespace-nowrap text-center">Status</th>
+                      <th className="px-5 py-4 whitespace-nowrap">Purchased (GST)</th>
+                      <th className="px-5 py-4 text-right whitespace-nowrap">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-beige/25 text-xs">
+                    {paginatedBookings.map((b) => (
+                      <tr key={b.id || b.booking_number} className="hover:bg-ivory/15 transition-colors">
+                        <td className="px-5 py-4 font-semibold text-ticket-charcoal whitespace-nowrap align-middle">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm">{b.booking_number}</span>
+                            {isDemoBooking(b) ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-100 text-amber-800 border border-amber-300">
+                                DEMO
+                              </span>
+                            ) : b.payment_status === 'paid' ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                LIVE
+                              </span>
+                            ) : null}
+                          </div>
+                          {b.payment_ref && (
+                            <div className="text-[10px] font-mono text-ticket-charcoal/45">{b.payment_ref}</div>
+                          )}
+                        </td>
+                        <td className="px-5 py-4 whitespace-nowrap align-middle">
+                          <div className="font-medium text-ticket-charcoal text-sm">
+                            {b.customer_name || `${b.profiles?.first_name || ''} ${b.profiles?.last_name || ''}`.trim() || 'Valued Guest'}
+                          </div>
+                          <div className="text-ticket-charcoal/55">{b.customer_email || b.profiles?.email || '—'}</div>
+                          {(b.customer_phone || b.profiles?.phone) && (
+                            <div className="text-[11px] font-mono text-ticket-charcoal/45">{b.customer_phone || b.profiles?.phone}</div>
+                          )}
+                        </td>
+                        <td className="px-5 py-4 whitespace-nowrap align-middle">
+                          <div className="font-medium text-ticket-charcoal">{b.events?.event_name || 'Ticket Mahal Event'}</div>
+                          <div className="text-[11px] text-ticket-charcoal/50">
+                            Event: {formatGstDate(b.events?.event_date || b.event_date)} · {b.showtime || '07:30 PM'}
+                          </div>
+                        </td>
+                        <td className="px-5 py-4 whitespace-nowrap align-middle font-mono">
+                          <div className="font-bold text-ticket-charcoal">{b.ticket_quantity || b.quantity || 1} Ticket(s)</div>
+                          <div className="text-[11px] text-ticket-charcoal/55 truncate max-w-[140px]">
+                            {Array.isArray(b.seats) ? b.seats.join(', ') : (b.seats || 'General Admission')}
+                          </div>
+                        </td>
+                        <td className="px-5 py-4 text-right whitespace-nowrap align-middle font-mono text-[11px] text-ticket-charcoal/65">
+                          <div>Sub: {formatAed(b.subtotal ?? b.total_amount)}</div>
+                          <div>
+                            Disc: {Number(b.discount_amount || 0) > 0 ? `-${formatAed(b.discount_amount)}` : formatAed(0)}
+                            {Number(b.service_fee || 0) > 0 ? ` · Fee: ${formatAed(b.service_fee)}` : ''}
+                          </div>
+                          <div>VAT: {b.vat !== undefined && b.vat !== null ? formatAed(b.vat) : 'Historical'}</div>
+                        </td>
+                        <td className="px-5 py-4 text-sm font-bold text-ticket-burgundy font-mono text-right whitespace-nowrap align-middle">
+                          {formatAed(b.total_amount ?? b.total_price ?? 0)}
+                          <div className="text-[10px] font-normal text-ticket-charcoal/45 uppercase">
+                            {b.payment_status || 'demo_paid'}
+                          </div>
+                        </td>
+                        <td className="px-5 py-4 text-center whitespace-nowrap align-middle">
+                          <span className={`inline-flex items-center px-3 py-1 rounded-full border text-[11px] font-semibold capitalize ${getStatusBadge(b.booking_status, b)}`}>
+                            {b.booking_status || 'confirmed'}
+                          </span>
+                          {b.refund_status && b.refund_status !== 'not_requested' && (
+                            <div className="text-[10px] font-mono text-ticket-charcoal/60 mt-1">
+                              Refund: {b.refund_status}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-5 py-4 text-ticket-charcoal/70 whitespace-nowrap align-middle font-mono text-[11px]">
+                          {formatGstDateTime(b.purchased_at || b.confirmed_at || b.created_at)}
+                        </td>
+                        <td className="px-5 py-4 text-right whitespace-nowrap align-middle">
+                          <button
+                            onClick={() => navigate(`/admin/bookings/${b.booking_number}`)}
+                            className="p-2 border border-ticket-beige hover:border-ticket-burgundy hover:text-ticket-burgundy text-ticket-charcoal/60 rounded-xl transition-all cursor-pointer inline-flex items-center justify-center"
+                            title="Open Order Details"
+                          >
+                            <Eye size={16} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Pagination Footer */}
+              {totalPages > 1 && (
+                <div className="px-6 py-4 border-t border-ticket-beige/40 flex items-center justify-between text-xs text-ticket-charcoal/70">
+                  <span>
+                    Page <strong>{safePage}</strong> of <strong>{totalPages}</strong> ({filteredBookings.length} total)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 rounded-xl border border-ticket-beige disabled:opacity-40 flex items-center gap-1"
+                    >
+                      <ChevronLeft size={14} /> Prev
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      className="px-3 py-1.5 rounded-xl border border-ticket-beige disabled:opacity-40 flex items-center gap-1"
+                    >
+                      Next <ChevronRight size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

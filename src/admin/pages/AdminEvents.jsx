@@ -1,15 +1,25 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Edit, Eye, EyeOff, Archive, Search, Calendar, MapPin, Copy, ExternalLink, AlertTriangle } from 'lucide-react';
+import { Plus, Edit, Eye, EyeOff, Archive, Search, Calendar, MapPin, Copy, ExternalLink, AlertTriangle, Grid } from 'lucide-react';
 import { getAdminEvents, setEventStatus, duplicateEvent, deleteEvent } from '../../services/eventsService';
 import { formatGstDate, formatGstTime } from '../../utils/dateUtils';
+import { useAuth } from '../../hooks/useAuth';
+import { hasPermission } from '../../utils/rbacUtils';
+import AdminEventInventoryModal from '../components/AdminEventInventoryModal';
 
 const AdminEvents = () => {
   const navigate = useNavigate();
+  const { staffProfile } = useAuth();
+  const canCreate = hasPermission(staffProfile, 'create_event');
+  const canEdit = hasPermission(staffProfile, 'edit_event');
+  const canPublish = hasPermission(staffProfile, 'publish_event');
+  const canManageInv = hasPermission(staffProfile, 'manage_inventory');
+
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
+  const [inventoryModalEvent, setInventoryModalEvent] = useState(null);
 
   useEffect(() => {
     fetchEvents();
@@ -17,7 +27,7 @@ const AdminEvents = () => {
 
   const fetchEvents = async () => {
     setLoading(true);
-    const { data, error } = await getAdminEvents();
+    const { data, error } = await getAdminEvents({ adminScope: true });
     if (!error) {
       setEvents(data || []);
     }
@@ -25,10 +35,12 @@ const AdminEvents = () => {
   };
 
   const handleToggleStatus = async (event) => {
-    const newStatus = event.status === 'published' ? 'draft' : 'published';
+    const newStatus = event.status === 'published' ? 'unpublished' : 'published';
     const res = await setEventStatus(event.id, newStatus);
     if (res.success) {
       setEvents(prev => prev.map(e => e.id === event.id ? { ...e, status: newStatus } : e));
+    } else if (res.error) {
+      alert(res.error);
     }
   };
 
@@ -94,13 +106,15 @@ const AdminEvents = () => {
           <h1 className="font-playfair text-3xl font-semibold text-ticket-charcoal tracking-wide mb-1">Events Management</h1>
           <p className="text-ticket-charcoal/60 text-sm">Create, publish, edit, and monitor your event listings.</p>
         </div>
-        <button
-          onClick={() => navigate('/admin/events/new')}
-          className="flex items-center justify-center gap-2 px-5 py-3 bg-ticket-charcoal text-ticket-white hover:bg-ticket-charcoal/90 text-sm font-medium rounded-full shadow-md hover:shadow-lg transition-all duration-300 self-start sm:self-auto"
-        >
-          <Plus size={16} />
-          Create Event
-        </button>
+        {canCreate && (
+          <button
+            onClick={() => navigate('/admin/events/new')}
+            className="flex items-center justify-center gap-2 px-5 py-3 bg-ticket-charcoal text-ticket-white hover:bg-ticket-charcoal/90 text-sm font-medium rounded-full shadow-md hover:shadow-lg transition-all duration-300 self-start sm:self-auto"
+          >
+            <Plus size={16} />
+            Create Event
+          </button>
+        )}
       </div>
 
       {/* Filters & Search */}
@@ -116,7 +130,7 @@ const AdminEvents = () => {
           />
         </div>
         <div className="flex gap-2 w-full md:w-auto overflow-x-auto py-1">
-          {['all', 'upcoming', 'sales_open', 'sales_closed', 'sold_out', 'completed', 'cancelled', 'draft'].map((status) => (
+          {['all', 'published', 'unpublished', 'upcoming', 'sales_open', 'sales_closed', 'sold_out', 'completed', 'cancelled', 'draft'].map((status) => (
             <button
               key={status}
               onClick={() => setFilterStatus(status)}
@@ -224,7 +238,10 @@ const AdminEvents = () => {
                           <span className="text-emerald-700 font-mono ml-2">({totalRemaining} left)</span>
                         </div>
                         <div className="text-[11px] text-ticket-charcoal/55 mt-0.5 font-mono">
-                          Holds: {totalHeld} · Blocked: {totalBlocked} · Max/Order: {event.max_tickets_per_booking || 8}
+                          Live: {inv.totalConfirmedLive ?? 0} · Demo: {inv.totalConfirmedDemo ?? 0} · Holds: {totalHeld} · Blocked: {totalBlocked}
+                        </div>
+                        <div className="text-[10px] text-ticket-charcoal/45 font-mono">
+                          Checked-In: {inv.totalCheckedIn ?? 0} · Cancelled: {inv.totalCancelledTickets ?? 0} · Max/Order: {event.max_tickets_per_booking || 8}
                         </div>
                         {soldOutCats.length > 0 && (
                           <div className="text-[10px] text-red-700 font-semibold mt-0.5">
@@ -245,6 +262,14 @@ const AdminEvents = () => {
                       </td>
                       <td className="px-6 py-4 text-right whitespace-nowrap align-middle">
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setInventoryModalEvent(event)}
+                            title="Inspect Inventory & Block Seats"
+                            className="p-2 border border-ticket-beige hover:border-ticket-burgundy hover:text-ticket-burgundy text-ticket-charcoal/60 rounded-xl transition-all inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Grid size={15} />
+                          </button>
                           <a
                             href={`/events/${event.slug || event.id}`}
                             target="_blank"
@@ -254,28 +279,34 @@ const AdminEvents = () => {
                           >
                             <ExternalLink size={15} />
                           </a>
-                          <button
-                            onClick={() => handleToggleStatus(event)}
-                            title={event.status === 'published' ? 'Unpublish / Draft' : 'Publish'}
-                            className="p-2 border border-ticket-beige hover:border-ticket-burgundy hover:text-ticket-burgundy text-ticket-charcoal/60 rounded-xl transition-all inline-flex items-center justify-center cursor-pointer"
-                          >
-                            {event.status === 'published' ? <EyeOff size={15} /> : <Eye size={15} />}
-                          </button>
-                          <button
-                            onClick={() => navigate(`/admin/events/${event.id}/edit`)}
-                            title="Edit Event Details"
-                            className="p-2 border border-ticket-beige hover:border-ticket-burgundy hover:text-ticket-burgundy text-ticket-charcoal/60 rounded-xl transition-all"
-                          >
-                            <Edit size={15} />
-                          </button>
-                          <button
-                            onClick={() => handleDuplicate(event)}
-                            title="Duplicate Event"
-                            className="p-2 border border-ticket-beige hover:border-ticket-gold hover:text-ticket-charcoal text-ticket-charcoal/60 rounded-xl transition-all"
-                          >
-                            <Copy size={15} />
-                          </button>
-                          {event.status !== 'archived' && (
+                          {canPublish && (
+                            <button
+                              onClick={() => handleToggleStatus(event)}
+                              title={event.status === 'published' ? 'Unpublish' : 'Publish'}
+                              className="p-2 border border-ticket-beige hover:border-ticket-burgundy hover:text-ticket-burgundy text-ticket-charcoal/60 rounded-xl transition-all inline-flex items-center justify-center cursor-pointer"
+                            >
+                              {event.status === 'published' ? <EyeOff size={15} /> : <Eye size={15} />}
+                            </button>
+                          )}
+                          {canEdit && (
+                            <button
+                              onClick={() => navigate(`/admin/events/${event.id}/edit`)}
+                              title="Edit Event Details"
+                              className="p-2 border border-ticket-beige hover:border-ticket-burgundy hover:text-ticket-burgundy text-ticket-charcoal/60 rounded-xl transition-all"
+                            >
+                              <Edit size={15} />
+                            </button>
+                          )}
+                          {canCreate && (
+                            <button
+                              onClick={() => handleDuplicate(event)}
+                              title="Duplicate Event"
+                              className="p-2 border border-ticket-beige hover:border-ticket-gold hover:text-ticket-charcoal text-ticket-charcoal/60 rounded-xl transition-all"
+                            >
+                              <Copy size={15} />
+                            </button>
+                          )}
+                          {canEdit && event.status !== 'archived' && (
                             <button
                               onClick={() => handleArchive(event)}
                               title="Archive / Delete Event"
@@ -293,6 +324,14 @@ const AdminEvents = () => {
             </table>
           </div>
         </div>
+      )}
+
+      {inventoryModalEvent && (
+        <AdminEventInventoryModal
+          event={inventoryModalEvent}
+          onClose={() => setInventoryModalEvent(null)}
+          onUpdated={fetchEvents}
+        />
       )}
     </div>
   );

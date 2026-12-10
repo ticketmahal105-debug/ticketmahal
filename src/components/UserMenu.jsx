@@ -5,35 +5,17 @@ import { useAuth } from '../hooks/useAuth';
 import { useWishlist } from '../hooks/useWishlist';
 import { User, Ticket, Calendar, Heart, LogOut, ChevronDown, ShieldAlert } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
+import { isStaffRole, getDefaultAdminLandingPath } from '../utils/rbacUtils';
 
 const UserMenu = () => {
   const { t } = useTranslation();
-  const { user, signOut } = useAuth();
+  const { user, signOut, staffProfile } = useAuth();
   const { wishlistCount } = useWishlist();
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
   const menuRef = useRef(null);
 
-  useEffect(() => {
-    const fetchUserRole = async () => {
-      if (!user) return;
-      try {
-        const { data } = await supabase
-          .from('profiles')
-          .select('role')
-          .eq('id', user.id)
-          .single();
-        if (data?.role === 'admin') {
-          setIsAdmin(true);
-        }
-      } catch (err) {
-        console.error('Error fetching role in UserMenu:', err);
-      }
-    };
-    fetchUserRole();
-  }, [user]);
+  const isStaffMember = Boolean(staffProfile && isStaffRole(staffProfile.role) && !staffProfile.is_disabled);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -107,9 +89,9 @@ const UserMenu = () => {
             </div>
             
             <div className="py-1">
-              {isAdmin && (
+              {isStaffMember && (
                 <button 
-                  onClick={() => { setIsOpen(false); navigate('/admin'); }}
+                  onClick={() => { setIsOpen(false); navigate(getDefaultAdminLandingPath(staffProfile)); }}
                   className="w-full text-left rtl:text-right px-4 py-2.5 text-sm text-ticket-burgundy hover:bg-ticket-burgundy/10 transition-colors flex items-center gap-3 font-semibold border-b border-beige/30"
                 >
                   <ShieldAlert size={16} /> {t('nav.admin')}

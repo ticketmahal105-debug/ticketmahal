@@ -9,8 +9,13 @@ import {
   getActiveSeatHoldsFromStore,
   upsertSeatHoldToStore,
   releaseSeatHoldInStore,
-  expireStaleCartsAndHoldsInStore
+  expireStaleCartsAndHoldsInStore,
+  getBlockedSeatsForSession,
+  setBlockedSeatsForSession,
+  saveEventToStore,
+  recordActivityToStore
 } from '../server/services/persistenceService.js';
+import { requireStaffPermission } from '../server/services/adminAuthService.js';
 import { evaluateEventAvailability } from '../src/utils/availabilityUtils.js';
 import { buildSeatRowsForEvent } from '../src/utils/pricingUtils.js';
 
@@ -255,6 +260,37 @@ export function confirmSeatsSold({ eventId, sessionId, showtime, date, seats = [
   return Array.from(session.soldSeats);
 }
 
+/**
+ * Releases previously sold seats from in-memory session registry when an admin cancels a booking.
+ */
+export function releaseSeatsOnCancel({ eventId, sessionId, showtime, date, seats = [] }) {
+  if (!eventId || !Array.isArray(seats) || seats.length === 0) return [];
+  const targetEventKey = normalizeEventId(eventId);
+  const effectiveSessionId = sessionId || `${date || 'upcoming'}_${(showtime || 'default').replace(/\s+/g, '')}`;
+  const seatsUpper = new Set(seats.map((s) => String(s).trim().toUpperCase()).filter(Boolean));
+  const released = [];
+
+  for (const [normKey, session] of sessionSeatsStore.entries()) {
+    if (!normKey.startsWith(`${targetEventKey}:`)) continue;
+    // Match exact session if provided, otherwise release across matching showtime fragment
+    if (sessionId && normKey !== `${targetEventKey}:${effectiveSessionId}`) continue;
+    for (const s of seatsUpper) {
+      if (session.soldSeats.has(s)) {
+        session.soldSeats.delete(s);
+        released.push(s);
+      }
+    }
+    for (const [ref, hold] of session.holds.entries()) {
+      hold.seats = (hold.seats || []).filter((hs) => !seatsUpper.has(String(hs).trim().toUpperCase()));
+      if (hold.seats.length === 0) {
+        session.holds.delete(ref);
+      }
+    }
+  }
+
+  return Array.from(new Set(released));
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, message: 'Method Not Allowed' });
@@ -292,12 +328,16 @@ export default async function handler(req, res) {
 
       const activeHeldOtherSet = getActiveHeldSeatsSet(session, holdReference, now);
       const allActiveHeldSet = getActiveHeldSeatsSet(session, null, now);
+      const eventKey = normalizeEventId(eventId);
+      const blockedSeatsList = getBlockedSeatsForSession(eventKey, effectiveSessionId);
+      const blockedSeatsSet = new Set(blockedSeatsList);
+      const combinedUnavailableSet = new Set([...session.soldSeats, ...blockedSeatsSet]);
 
       // 1. GET SEAT STATUS
       if (action === 'get_seat_status') {
         const availability = eventRecord
           ? evaluateEventAvailability(eventRecord, {
-              soldSeats: session.soldSeats,
+              soldSeats: combinedUnavailableSet,
               activeHeldSeats: allActiveHeldSet,
               bookings: getAllBookingsFromStore(),
               tickets: getAllTicketsFromStore(),
@@ -306,14 +346,117 @@ export default async function handler(req, res) {
             })
           : null;
 
+        let adminDetails = null;
+        if (req.body?.adminInspector) {
+          const authCheck = await requireStaffPermission(req, res, ['manage_inventory', 'edit_event', 'view_bookings', 'scan_tickets'], { eventId, silent: true });
+          if (authCheck.authorized) {
+            const allBookings = getAllBookingsFromStore().filter(
+              (b) => normalizeEventId(b.event_id) === eventKey && b.booking_status !== 'cancelled' && b.booking_status !== 'refunded' && (!showtime || matchesShowtime(b.showtime, showtime))
+            );
+            const checkedInSet = new Set(
+              getAllTicketsFromStore()
+                .filter((t) => normalizeEventId(t.event_id) === eventKey && (t.status === 'used' || t.status === 'checked_in' || t.checked_in_at) && t.seat)
+                .map((t) => String(t.seat).trim().toUpperCase())
+            );
+            const demoSoldSet = new Set();
+            const liveSoldSet = new Set();
+            for (const b of allBookings) {
+              const isDemo = b.payment_status === 'demo_paid' || b.payment_provider === 'demo' || b.payment_mode === 'demo';
+              const sArr = Array.isArray(b.seats)
+                ? b.seats
+                : (typeof b.seats === 'string' ? b.seats.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : []);
+              sArr.forEach((seatId) => (isDemo ? demoSoldSet.add(seatId) : liveSoldSet.add(seatId)));
+            }
+            adminDetails = {
+              blockedSeats: blockedSeatsList,
+              checkedInSeats: Array.from(checkedInSet),
+              soldLiveSeats: Array.from(liveSoldSet),
+              soldDemoSeats: Array.from(demoSoldSet),
+            };
+          }
+        }
+
         return res.status(200).json({
           success: true,
           eventId,
           sessionId: effectiveSessionId,
-          soldSeats: Array.from(session.soldSeats),
+          soldSeats: Array.from(combinedUnavailableSet),
+          blockedSeats: blockedSeatsList,
           heldSeats: Array.from(activeHeldOtherSet),
           availability,
+          ...(adminDetails ? { adminDetails } : {}),
           serverTime: now
+        });
+      }
+
+      // 1B. ADMIN SEAT BLOCKING / UNBLOCKING (Protected RBAC + prevents overriding confirmed customer seats)
+      if (action === 'admin_block_seats') {
+        const authCheck = await requireStaffPermission(req, res, 'manage_inventory', { eventId });
+        if (!authCheck.authorized) return;
+
+        const targetSeats = Array.from(new Set((seats || []).map((s) => String(s).trim().toUpperCase()).filter(Boolean)));
+        const blockAction = req.body?.mode === 'unblock' ? 'unblock' : 'block';
+
+        if (blockAction === 'block') {
+          const soldConflicts = targetSeats.filter((s) => session.soldSeats.has(s));
+          if (soldConflicts.length > 0) {
+            return res.status(409).json({
+              success: false,
+              code: 'CANNOT_BLOCK_CONFIRMED_SEATS',
+              error: `Confirmed customer seat(s) ${soldConflicts.join(', ')} cannot be modified without using the cancellation workflow.`
+            });
+          }
+          const heldConflicts = targetSeats.filter((s) => allActiveHeldSet.has(s));
+          if (heldConflicts.length > 0) {
+            return res.status(409).json({
+              success: false,
+              code: 'CANNOT_BLOCK_HELD_SEATS',
+              error: `Seat(s) ${heldConflicts.join(', ')} are actively held in a customer checkout session.`
+            });
+          }
+          targetSeats.forEach((s) => blockedSeatsSet.add(s));
+        } else {
+          // Never allow unblocking a genuine sold seat
+          targetSeats.forEach((s) => blockedSeatsSet.delete(s));
+        }
+
+        const updatedBlocked = setBlockedSeatsForSession(
+          eventKey,
+          effectiveSessionId,
+          Array.from(blockedSeatsSet),
+          authCheck.staff?.email || 'Admin'
+        );
+
+        // Sync total blocked count onto event categories proportionally where rows map to categories
+        if (eventRecord && Array.isArray(eventRecord.ticket_types)) {
+          const rows = buildSeatRowsForEvent(eventRecord);
+          const rowMap = new Map(rows.map((r) => [r.row, r]));
+          const countByCat = new Map();
+          updatedBlocked.forEach((seatId) => {
+            const r = rowMap.get(seatId.charAt(0));
+            if (r?.categoryId) countByCat.set(r.categoryId, (countByCat.get(r.categoryId) || 0) + 1);
+          });
+          const nextTypes = eventRecord.ticket_types.map((tt) => ({
+            ...tt,
+            admin_blocked: countByCat.get(tt.id) || 0,
+          }));
+          saveEventToStore({ ...eventRecord }, nextTypes);
+        }
+
+        recordActivityToStore({
+          id: `act-blk-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          action: blockAction === 'block' ? 'admin_seats_blocked' : 'admin_seats_unblocked',
+          customer: authCheck.staff?.email || 'Admin',
+          event: eventRecord?.event_name || eventId,
+          status: 'success',
+          details: `${blockAction === 'block' ? 'Blocked' : 'Unblocked'} seat(s): ${targetSeats.join(', ')} for session ${effectiveSessionId}`
+        });
+
+        return res.status(200).json({
+          success: true,
+          blockedSeats: updatedBlocked,
+          soldSeats: Array.from(new Set([...session.soldSeats, ...updatedBlocked]))
         });
       }
 
@@ -360,7 +503,17 @@ export default async function handler(req, res) {
 
         const upperSeats = Array.from(new Set(seats.map((s) => String(s).trim().toUpperCase()).filter(Boolean)));
 
-        // Check permanent sold conflicts
+        // Check permanent sold or admin-blocked conflicts
+        const conflictBlocked = upperSeats.filter((s) => blockedSeatsSet.has(s));
+        if (conflictBlocked.length > 0) {
+          return res.status(409).json({
+            success: false,
+            code: 'SEATS_BLOCKED',
+            error: `Seat(s) ${conflictBlocked.join(', ')} are currently blocked/held by the organizer. Please select other available seats.`,
+            conflictSeats: conflictBlocked
+          });
+        }
+
         const conflictSold = upperSeats.filter((s) => session.soldSeats.has(s));
         if (conflictSold.length > 0) {
           return res.status(409).json({

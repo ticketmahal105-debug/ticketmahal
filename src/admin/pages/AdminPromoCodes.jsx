@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Plus, Search, Tag, Edit, Trash2, CheckCircle2, XCircle, AlertCircle, Calendar, DollarSign, Percent } from 'lucide-react';
 import { getAdminEvents } from '../../services/eventsService';
 import { formatAed } from '../../utils/pricingUtils';
+import { adminFetch } from '../../utils/adminApi';
 
 const AdminPromoCodes = () => {
   const [promos, setPromos] = useState([]);
@@ -31,7 +32,7 @@ const AdminPromoCodes = () => {
 
   useEffect(() => {
     fetchPromoCodes();
-    getAdminEvents().then(({ data }) => {
+    getAdminEvents({ adminScope: true }).then(({ data }) => {
       if (Array.isArray(data)) setEventsList(data);
     }).catch(() => {});
   }, []);
@@ -39,7 +40,7 @@ const AdminPromoCodes = () => {
   const fetchPromoCodes = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/admin-promo-codes');
+      const res = await adminFetch('/api/admin-promo-codes');
       const contentType = res.headers.get('content-type') || '';
       if (res.ok && contentType.includes('application/json')) {
         const json = await res.json();
@@ -96,7 +97,7 @@ const AdminPromoCodes = () => {
 
   const handleToggleStatus = async (promo) => {
     try {
-      const res = await fetch('/api/admin-promo-codes', {
+      const res = await adminFetch('/api/admin-promo-codes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'toggle_status', id: promo.id })
@@ -121,7 +122,7 @@ const AdminPromoCodes = () => {
         ...formData
       };
 
-      const res = await fetch('/api/admin-promo-codes', {
+      const res = await adminFetch('/api/admin-promo-codes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)

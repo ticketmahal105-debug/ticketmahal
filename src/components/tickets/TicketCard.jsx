@@ -1,10 +1,16 @@
 import { motion } from 'framer-motion';
-import { MapPin, Calendar, Clock } from 'lucide-react';
+import { MapPin, Calendar, Clock, Send, Loader2 } from 'lucide-react';
 import TicketStatusBadge from './TicketStatusBadge';
 import { formatGstDate, formatGstTime } from '../../utils/dateUtils';
 
-const TicketCard = ({ ticket, onView }) => {
+const TicketCard = ({ ticket, onView, onResend, resending = false }) => {
   const event = ticket.events;
+  const canResend = Boolean(
+    onResend &&
+    (ticket.booking_reference || ticket.ticket_number) &&
+    ticket.status !== 'cancelled' &&
+    ticket.status !== 'refunded'
+  );
 
   const formatDate = (dateStr) => formatGstDate(dateStr);
   const formatTime = (timeStr) => (timeStr ? `${formatGstTime(timeStr)} GST` : null);
@@ -99,13 +105,24 @@ const TicketCard = ({ ticket, onView }) => {
       </div>
 
       {/* Right: Action */}
-      <div className="flex flex-row md:flex-col items-center md:items-end justify-between md:justify-center p-5 gap-3 shrink-0 border-t md:border-t-0 md:border-l border-ticket-beige/40">
+      <div className="flex flex-row md:flex-col items-center md:items-end justify-between md:justify-center p-5 gap-2.5 shrink-0 border-t md:border-t-0 md:border-l border-ticket-beige/40">
         <button
           onClick={() => onView(ticket)}
           className="px-5 py-2 rounded-full text-sm font-medium bg-ticket-charcoal text-ticket-white hover:bg-ticket-charcoal/80 hover:shadow transition-all duration-300 whitespace-nowrap"
         >
           View Ticket
         </button>
+        {canResend && (
+          <button
+            type="button"
+            onClick={() => onResend(ticket)}
+            disabled={resending}
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium border border-ticket-beige bg-ticket-ivory text-ticket-burgundy hover:border-ticket-burgundy/50 hover:bg-ticket-burgundy/5 transition-all duration-200 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {resending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+            {resending ? 'Sending...' : 'Resend E-Ticket'}
+          </button>
+        )}
       </div>
     </motion.div>
   );

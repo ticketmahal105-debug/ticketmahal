@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase.js';
 import { dummyMovies } from '../data/dummyMovies.js';
+import { getStaffAuthHeaders } from '../utils/adminApi.js';
 
 function mapCatalogToAdminEvent(m) {
   return {
@@ -25,15 +26,16 @@ function mapCatalogToAdminEvent(m) {
   };
 }
 
-// Fetch all events for Admin
-export const getAdminEvents = async () => {
+// Fetch all events (pass { adminScope: true } inside Admin Workspace to include drafts & full inventory)
+export const getAdminEvents = async ({ adminScope = false } = {}) => {
   // 1. Authoritative Server API
   try {
-    const res = await fetch('/api/admin-events');
+    const headers = adminScope ? await getStaffAuthHeaders() : {};
+    const res = await fetch(adminScope ? '/api/admin-events?scope=admin' : '/api/admin-events', { headers });
     const contentType = res.headers.get('content-type') || '';
     if (res.ok && contentType.includes('application/json')) {
       const json = await res.json();
-      if (json.success && Array.isArray(json.events) && json.events.length > 0) {
+      if (json.success && Array.isArray(json.events) && (adminScope || json.events.length > 0)) {
         return { data: json.events, error: null };
       }
     }
@@ -64,10 +66,11 @@ export const getAdminEvents = async () => {
 };
 
 // Fetch single event for Admin Edit / Details
-export const getAdminEventById = async (id) => {
+export const getAdminEventById = async (id, { adminScope = false } = {}) => {
   // 1. Authoritative Server API
   try {
-    const res = await fetch(`/api/admin-events?id=${encodeURIComponent(id)}`);
+    const headers = adminScope ? await getStaffAuthHeaders() : {};
+    const res = await fetch(`/api/admin-events?id=${encodeURIComponent(id)}${adminScope ? '&scope=admin' : ''}`, { headers });
     const contentType = res.headers.get('content-type') || '';
     if (res.ok && contentType.includes('application/json')) {
       const json = await res.json();
@@ -111,17 +114,18 @@ export const getAdminEventById = async (id) => {
 // Create new event
 export const createEvent = async (eventData, ticketTypes = []) => {
   try {
+    const headers = await getStaffAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch('/api/admin-events', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         event: eventData,
         ticket_types: ticketTypes
       })
     });
     const json = await res.json();
-    if (json.success) {
-      return { data: json.event, error: null };
+    if (res.ok && json.success) {
+      return { data: json.event, meta: json, error: null };
     }
     return { data: null, error: new Error(json.error || 'Failed to create event') };
   } catch (err) {
@@ -133,17 +137,18 @@ export const createEvent = async (eventData, ticketTypes = []) => {
 // Update existing event
 export const updateEvent = async (id, eventData, ticketTypes = []) => {
   try {
+    const headers = await getStaffAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch('/api/admin-events', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         event: { ...eventData, id },
         ticket_types: ticketTypes
       })
     });
     const json = await res.json();
-    if (json.success) {
-      return { data: json.event, error: null };
+    if (res.ok && json.success) {
+      return { data: json.event, meta: json, error: null };
     }
     return { data: null, error: new Error(json.error || 'Failed to update event') };
   } catch (err) {
@@ -152,12 +157,13 @@ export const updateEvent = async (id, eventData, ticketTypes = []) => {
   }
 };
 
-// Toggle event status (e.g. published, draft, cancelled, sold_out)
+// Toggle event status (e.g. published, draft, unpublished, cancelled, sold_out)
 export const setEventStatus = async (id, status) => {
   try {
+    const headers = await getStaffAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch('/api/admin-events', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ action: 'set_status', id, status })
     });
     return await res.json();
@@ -169,9 +175,10 @@ export const setEventStatus = async (id, status) => {
 // Duplicate event
 export const duplicateEvent = async (id) => {
   try {
+    const headers = await getStaffAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch('/api/admin-events', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ action: 'duplicate', id })
     });
     return await res.json();
@@ -183,9 +190,10 @@ export const duplicateEvent = async (id) => {
 // Safe Delete / Archive Event
 export const deleteEvent = async (id) => {
   try {
+    const headers = await getStaffAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch('/api/admin-events', {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ id })
     });
     return await res.json();

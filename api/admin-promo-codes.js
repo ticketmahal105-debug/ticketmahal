@@ -7,14 +7,17 @@ import {
   recordActivityToStore 
 } from '../server/services/persistenceService.js';
 import { validatePromoCodeServer } from '../server/services/promoService.js';
+import { requireStaffPermission } from '../server/services/adminAuthService.js';
 import { toFils } from '../src/utils/pricingUtils.js';
 
 export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
 
   try {
-    // GET: List all promo codes with real usage statistics
+    // GET: List all promo codes with real usage statistics (Staff only)
     if (req.method === 'GET') {
+      const authCheck = await requireStaffPermission(req, res, ['manage_promos', 'view_financial_reports', 'view_bookings']);
+      if (!authCheck.authorized) return;
       const promoCodes = getAllPromoCodesFromStore();
       const bookings = getAllBookingsFromStore();
 
@@ -85,6 +88,11 @@ export default async function handler(req, res) {
         });
       }
 
+      if (action !== 'validate') {
+        const authCheck = await requireStaffPermission(req, res, 'manage_promos');
+        if (!authCheck.authorized) return;
+      }
+
       if (action === 'toggle_status') {
         const promos = getAllPromoCodesFromStore();
         const existing = promos.find(p => p.id === id);
@@ -148,6 +156,8 @@ export default async function handler(req, res) {
 
     // DELETE: Deactivate Promo Code
     if (req.method === 'DELETE') {
+      const authCheck = await requireStaffPermission(req, res, 'manage_promos');
+      if (!authCheck.authorized) return;
       const { id } = req.body || req.query || {};
       if (!id) {
         return res.status(400).json({ success: false, error: 'Promo Code ID is required' });

@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { getUserTickets } from '../services/ticketsService';
+import { customerResendTickets } from '../services/bookingsService';
 import Navbar from '../components/Navbar';
 import ProfileSidebar from '../components/profile/ProfileSidebar';
 import TicketCard from '../components/tickets/TicketCard';
@@ -24,6 +25,29 @@ const MyTicketsPage = () => {
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState('all');
   const [selectedTicket, setSelectedTicket] = useState(null);
+  const [resendingBookingRef, setResendingBookingRef] = useState(null);
+  const [resendFeedback, setResendFeedback] = useState(null);
+
+  const handleResendTicket = async (ticket) => {
+    const ref = ticket.booking_reference || ticket.ticket_number;
+    if (!ref || resendingBookingRef) return;
+    setResendingBookingRef(ref);
+    setResendFeedback(null);
+    try {
+      const res = await customerResendTickets(ref);
+      setResendFeedback({
+        type: 'success',
+        text: `Your original E-Tickets have been accepted for delivery to ${res.maskedRecipient || 'your registered email'}. (Status: ${res.emailStatus || 'accepted'})`,
+      });
+    } catch (err) {
+      setResendFeedback({
+        type: 'error',
+        text: err.message || 'Unable to resend E-Ticket right now. Please try again shortly.',
+      });
+    } finally {
+      setResendingBookingRef(null);
+    }
+  };
 
   const fetchTickets = useCallback(async () => {
     if (!user) return;
@@ -138,6 +162,24 @@ const MyTicketsPage = () => {
               ))}
             </div>
 
+            {resendFeedback && (
+              <div
+                role="status"
+                className={`mb-5 px-4 py-3 rounded-2xl border text-xs sm:text-sm flex items-start gap-2.5 ${
+                  resendFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                {resendFeedback.type === 'success' ? (
+                  <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-emerald-700" />
+                ) : (
+                  <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-700" />
+                )}
+                <span>{resendFeedback.text}</span>
+              </div>
+            )}
+
             {/* Content Area */}
             {loading ? (
               <TicketsSkeleton />
@@ -160,6 +202,8 @@ const MyTicketsPage = () => {
                   <TicketCard
                     key={ticket.id}
                     ticket={ticket}
+                    resending={Boolean(resendingBookingRef && resendingBookingRef === (ticket.booking_reference || ticket.ticket_number))}
+                    onResend={handleResendTicket}
                     onView={(t) => {
                       if (t.booking_reference || t.ticket_number) {
                         navigate(`/view-ticket/${t.booking_reference || t.ticket_number}`);

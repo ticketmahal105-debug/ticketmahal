@@ -1,13 +1,25 @@
 import { useState, useEffect } from 'react';
 import { 
-  Search, Mail, Phone, Calendar, DollarSign, Award, 
-  User, Receipt, Ticket, Activity, X, Eye, ExternalLink, ShieldAlert 
+  Search, Mail, Phone, ShieldCheck, ShieldAlert,
+  Receipt, Ticket, X, Eye, UserPlus, Power
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { formatGstDate, formatGstDateTime } from '../../utils/dateUtils';
+import { formatGstDateTime } from '../../utils/dateUtils';
+import { formatAed } from '../../utils/pricingUtils';
+import { adminFetch } from '../../utils/adminApi';
+import { getAdminEvents } from '../../services/eventsService';
+import { useAuth } from '../../hooks/useAuth';
+import { hasPermission, ROLE_LABELS } from '../../utils/rbacUtils';
 
 const AdminUsers = () => {
+  const { staffProfile } = useAuth();
+  const canManageStaff = hasPermission(staffProfile, 'manage_staff');
+  const canViewAudit = hasPermission(staffProfile, ['view_audit_logs', 'manage_staff']);
+
+  const [activeTab, setActiveTab] = useState('customers'); // 'customers' | 'staff' | 'audit'
   const [users, setUsers] = useState([]);
+  const [staffMembers, setStaffMembers] = useState([]);
+  const [eventsList, setEventsList] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [activities, setActivities] = useState([]);
@@ -16,14 +28,29 @@ const AdminUsers = () => {
   const [filterType, setFilterType] = useState('all'); // 'all' | 'registered' | 'guest' | 'has_bookings'
   const [selectedCustomer, setSelectedCustomer] = useState(null);
 
+  // Staff Invite / Role Modal state
+  const [showStaffModal, setShowStaffModal] = useState(false);
+  const [editingStaff, setEditingStaff] = useState(null);
+  const [staffForm, setStaffForm] = useState({
+    name: '',
+    email: '',
+    role: 'booking_support',
+    assigned_events: [],
+    is_disabled: false,
+  });
+  const [staffSaving, setStaffSaving] = useState(false);
+  const [staffMessage, setStaffMessage] = useState(null);
+
   useEffect(() => {
     fetchCustomerData();
+    getAdminEvents({ adminScope: true }).then(({ data }) => {
+      if (Array.isArray(data)) setEventsList(data);
+    }).catch(() => {});
   }, []);
 
   const fetchCustomerData = async () => {
     setLoading(true);
     try {
-      // 1. Fetch Supabase registered profiles
       let profiles = [];
       try {
         const { data, error } = await supabase
@@ -33,33 +60,27 @@ const AdminUsers = () => {
         if (!error && Array.isArray(data)) profiles = data;
       } catch (_) {}
 
-      // 2. Fetch authoritative bookings, tickets, activities
       let allBookings = [];
       let allTickets = [];
       let allActivities = [];
+      let staffList = [];
 
       try {
-        const res = await fetch('/api/admin-bookings');
+        const res = await adminFetch('/api/admin-bookings');
         const contentType = res.headers.get('content-type') || '';
         if (res.ok && contentType.includes('application/json')) {
           const json = await res.json();
           allBookings = json.bookings || [];
           allTickets = json.tickets || [];
           allActivities = json.activities || [];
+          staffList = json.staffMembers || [];
         }
       } catch (_) {}
-
-      // Supabase bookings fallback
-      if (allBookings.length === 0) {
-        try {
-          const { data } = await supabase.from('bookings').select('*').order('created_at', { ascending: false });
-          if (data) allBookings = data;
-        } catch (_) {}
-      }
 
       setBookings(allBookings);
       setTickets(allTickets);
       setActivities(allActivities);
+      setStaffMembers(staffList);
 
       // 3. Build unified customer list (Registered + Quick Order / Guests)
       const customerMap = new Map();
@@ -173,14 +194,205 @@ const AdminUsers = () => {
     return true;
   });
 
+  const handleSaveStaff = async (e) => {
+    e.preventDefault();
+    setStaffSaving(true);
+    setStaffMessage(null);
+    try {
+      const res = await adminFetch('/api/admin-bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'staff_upsert',
+          staff: {
+            ...(editingStaff ? { id: editingStaff.id, user_id: editingStaff.user_id } : {}),
+            ...staffForm,
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to save staff permissions.');
+      }
+      setShowStaffModal(false);
+      setStaffMessage({ type: 'success', text: `Staff permissions updated cleanly for ${json.staff?.email}.` });
+      await fetchCustomerData();
+    } catch (err) {
+      setStaffMessage({ type: 'error', text: err.message });
+    } finally {
+      setStaffSaving(false);
+    }
+  };
+
+  const handleToggleStaffStatus = async (member) => {
+    const nextDisabled = !member.is_disabled;
+    const res = await adminFetch('/api/admin-bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'staff_status',
+        id: member.id,
+        email: member.email,
+        is_disabled: nextDisabled,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      setStaffMessage({ type: 'error', text: json.error || 'Failed to update staff status.' });
+    } else {
+      setStaffMessage({ type: 'success', text: `${member.email} ${nextDisabled ? 'disabled' : 'activated'}.` });
+      await fetchCustomerData();
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-playfair text-3xl font-semibold text-ticket-charcoal tracking-wide mb-1">Users & Customer Profiles</h1>
-          <p className="text-ticket-charcoal/60 text-sm">Real Ticket Mahal customers, guest order profiles, transaction history, and total lifetime spend.</p>
+          <h1 className="font-playfair text-3xl font-semibold text-ticket-charcoal tracking-wide mb-1">Users, Staff & Audit Trail</h1>
+          <p className="text-ticket-charcoal/60 text-sm">Manage registered customers, staff roles & permissions, and end-to-end activity security logs.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('customers')}
+            className={`px-4 py-2 rounded-full text-xs font-bold border cursor-pointer ${activeTab === 'customers' ? 'bg-ticket-burgundy text-white border-ticket-burgundy' : 'bg-white border-ticket-beige text-ticket-charcoal/70'}`}
+          >
+            Customers ({users.length})
+          </button>
+          {canManageStaff && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('staff')}
+              className={`px-4 py-2 rounded-full text-xs font-bold border cursor-pointer ${activeTab === 'staff' ? 'bg-ticket-burgundy text-white border-ticket-burgundy' : 'bg-white border-ticket-beige text-ticket-charcoal/70'}`}
+            >
+              Staff & Roles ({staffMembers.length})
+            </button>
+          )}
+          {canViewAudit && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('audit')}
+              className={`px-4 py-2 rounded-full text-xs font-bold border cursor-pointer ${activeTab === 'audit' ? 'bg-ticket-burgundy text-white border-ticket-burgundy' : 'bg-white border-ticket-beige text-ticket-charcoal/70'}`}
+            >
+              Security & Activity ({activities.length})
+            </button>
+          )}
         </div>
       </div>
+
+      {staffMessage && (
+        <div className={`p-3.5 rounded-2xl border text-xs font-semibold ${staffMessage.type === 'error' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+          {staffMessage.text}
+        </div>
+      )}
+
+      {activeTab === 'staff' && canManageStaff ? (
+        <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-playfair text-xl font-bold text-ticket-charcoal">Staff Access & RBAC Matrix</h2>
+              <p className="text-xs text-ticket-charcoal/60">Server-side JWT & Supabase role-enforced staff accounts. Disabled accounts are blocked from all APIs immediately.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingStaff(null);
+                setStaffForm({ name: '', email: '', role: 'booking_support', assigned_events: [], is_disabled: false });
+                setShowStaffModal(true);
+              }}
+              className="px-4 py-2.5 bg-ticket-burgundy text-white rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+            >
+              <UserPlus size={15} /> Add / Invite Staff
+            </button>
+          </div>
+
+          <div className="overflow-x-auto border border-ticket-beige/50 rounded-2xl">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-ticket-ivory/50 text-ticket-charcoal/60 uppercase font-semibold">
+                <tr>
+                  <th className="px-4 py-3">Staff Member</th>
+                  <th className="px-4 py-3">Role</th>
+                  <th className="px-4 py-3">Event Scope</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ticket-beige/30">
+                {staffMembers.map((member) => (
+                  <tr key={member.email}>
+                    <td className="px-4 py-3">
+                      <div className="font-bold text-ticket-charcoal">{member.name || member.email}</div>
+                      <div className="text-ticket-charcoal/60 font-mono">{member.email}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="px-2.5 py-1 rounded-full bg-ticket-ivory border border-ticket-beige font-semibold text-ticket-burgundy">
+                        {ROLE_LABELS[member.role] || member.role}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-ticket-charcoal/70">
+                      {Array.isArray(member.assigned_events) && member.assigned_events.length > 0
+                        ? `${member.assigned_events.length} assigned event(s)`
+                        : 'All Events'}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${member.is_disabled ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800'}`}>
+                        {member.is_disabled ? 'Disabled' : 'Active'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingStaff(member);
+                          setStaffForm({
+                            name: member.name || '',
+                            email: member.email || '',
+                            role: member.role || 'booking_support',
+                            assigned_events: member.assigned_events || [],
+                            is_disabled: Boolean(member.is_disabled),
+                          });
+                          setShowStaffModal(true);
+                        }}
+                        className="px-3 py-1 rounded-lg border border-ticket-beige text-xs font-semibold hover:border-ticket-burgundy"
+                      >
+                        Edit Role
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleStaffStatus(member)}
+                        className="px-3 py-1 rounded-lg border border-ticket-beige text-xs font-semibold hover:border-red-500 inline-flex items-center gap-1"
+                      >
+                        <Power size={12} /> {member.is_disabled ? 'Activate' : 'Disable'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : activeTab === 'audit' && canViewAudit ? (
+        <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm space-y-4">
+          <h2 className="font-playfair text-xl font-bold text-ticket-charcoal flex items-center gap-2">
+            <ShieldCheck size={18} className="text-ticket-burgundy" /> Security, Auth & Operational Activity Trail (GST)
+          </h2>
+          <div className="space-y-2 max-h-[650px] overflow-y-auto">
+            {activities.map((a) => (
+              <div key={a.id} className="p-3 bg-ticket-ivory/50 border border-ticket-beige/60 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-mono font-bold uppercase text-ticket-burgundy">{a.action}</span>
+                  <span className="text-ticket-charcoal font-semibold ml-2">{a.customer || a.email || 'System'}</span>
+                  {a.bookingReference && <span className="font-mono text-ticket-charcoal/60 ml-2">#{a.bookingReference}</span>}
+                  <div className="text-ticket-charcoal/70 mt-0.5">{a.details}</div>
+                </div>
+                <span className="font-mono text-[11px] text-ticket-charcoal/55">{formatGstDateTime(a.timestamp || a.created_at)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Filter panel */}
       <div className="flex flex-col md:flex-row gap-4 justify-between items-center bg-ticket-white p-4 border border-ticket-beige/60 rounded-3xl shadow-sm">
@@ -412,6 +624,90 @@ const AdminUsers = () => {
               </div>
             </div>
           </div>
+        </div>
+      )}
+        </>
+      )}
+
+      {showStaffModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleSaveStaff} className="bg-ticket-white border border-ticket-beige rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-ticket-beige/50 pb-3">
+              <h3 className="font-playfair text-xl font-bold text-ticket-charcoal">
+                {editingStaff ? 'Update Staff Permissions' : 'Assign Staff Account'}
+              </h3>
+              <button type="button" onClick={() => setShowStaffModal(false)}><X size={18} /></button>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-ticket-charcoal/60 mb-1">Staff Full Name</label>
+              <input
+                type="text"
+                required
+                value={staffForm.name}
+                onChange={(e) => setStaffForm((p) => ({ ...p, name: e.target.value }))}
+                className="w-full px-3 py-2 bg-ticket-ivory border border-ticket-beige rounded-xl text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-ticket-charcoal/60 mb-1">Registered Account Email *</label>
+              <input
+                type="email"
+                required
+                disabled={Boolean(editingStaff)}
+                value={staffForm.email}
+                onChange={(e) => setStaffForm((p) => ({ ...p, email: e.target.value }))}
+                className="w-full px-3 py-2 bg-ticket-ivory border border-ticket-beige rounded-xl text-sm disabled:opacity-60"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-ticket-charcoal/60 mb-1">Assigned Role</label>
+              <select
+                value={staffForm.role}
+                onChange={(e) => setStaffForm((p) => ({ ...p, role: e.target.value }))}
+                className="w-full px-3 py-2 bg-ticket-ivory border border-ticket-beige rounded-xl text-sm font-semibold"
+              >
+                <option value="super_admin">Owner / Super Admin (Full Access)</option>
+                <option value="event_manager">Event Manager (Events & Inventory)</option>
+                <option value="booking_support">Booking Support (Orders, Cancel, Resend)</option>
+                <option value="finance">Finance (Reports, Exports, Refunds)</option>
+                <option value="checkin_staff">Check-in Staff (QR Scanner Only)</option>
+              </select>
+            </div>
+            {(staffForm.role === 'event_manager' || staffForm.role === 'checkin_staff') && eventsList.length > 0 && (
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-ticket-charcoal/60 mb-1">
+                  Assigned Events (Optional — leave unchecked for all events)
+                </label>
+                <div className="max-h-28 overflow-y-auto border border-ticket-beige rounded-xl p-2 space-y-1 bg-ticket-ivory/50 text-xs">
+                  {eventsList.map((ev) => (
+                    <label key={ev.id} className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={staffForm.assigned_events.includes(ev.id)}
+                        onChange={(e) => {
+                          setStaffForm((p) => ({
+                            ...p,
+                            assigned_events: e.target.checked
+                              ? [...p.assigned_events, ev.id]
+                              : p.assigned_events.filter((id) => id !== ev.id),
+                          }));
+                        }}
+                      />
+                      <span>{ev.event_name}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowStaffModal(false)} className="px-4 py-2 border border-ticket-beige rounded-xl text-xs font-bold">
+                Cancel
+              </button>
+              <button type="submit" disabled={staffSaving} className="px-5 py-2 bg-ticket-burgundy text-white rounded-xl text-xs font-bold">
+                {staffSaving ? 'Saving...' : 'Save Staff Access'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

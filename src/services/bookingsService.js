@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { getStaffAuthHeaders } from '../utils/adminApi';
 
 export const saveLocalBookings = (bookings = []) => {
   if (typeof window === 'undefined' || !bookings.length) return;
@@ -119,20 +120,7 @@ export const getBookingTickets = async (bookingId) => {
     if (!error && data && data.length > 0) return { data, error: null };
   } catch (e) {}
 
-  // Check authoritative server API
-  try {
-    const res = await fetch('/api/admin-bookings');
-    const contentType = res.headers.get('content-type') || '';
-    if (res.ok && contentType.includes('application/json')) {
-      const json = await res.json();
-      if (json.success && Array.isArray(json.tickets)) {
-        const found = json.tickets.filter(t => t.booking_id === bookingId || t.booking_reference === bookingId);
-        if (found.length > 0) return { data: found, error: null };
-      }
-    }
-  } catch (_) {}
-
-  // Local fallback
+  // Local fallback for customer ticket views
   if (typeof window !== 'undefined') {
     try {
       const local = JSON.parse(localStorage.getItem('tm_local_tickets') || '[]');
@@ -144,19 +132,39 @@ export const getBookingTickets = async (bookingId) => {
   return { data: [], error: null };
 };
 
+export const getBookingTicketsAdmin = async (bookingId) => {
+  try {
+    const headers = await getStaffAuthHeaders();
+    const res = await fetch('/api/admin-bookings', { headers });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const json = await res.json();
+      if (json.success && Array.isArray(json.tickets)) {
+        const found = json.tickets.filter(t => t.booking_id === bookingId || t.booking_reference === bookingId);
+        if (found.length > 0) return { data: found, error: null };
+      }
+    }
+  } catch (_) {}
+
+  return await getBookingTickets(bookingId);
+};
+
 /**
  * Admins only: fetches all bookings in the system.
  * Authoritative: combines server persistence, real API data, and Supabase.
  */
 export const getAllBookingsAdmin = async () => {
   let serverBookings = [];
+  let serverMeta = null;
   try {
-    const res = await fetch('/api/admin-bookings');
+    const headers = await getStaffAuthHeaders();
+    const res = await fetch('/api/admin-bookings', { headers });
     const contentType = res.headers.get('content-type') || '';
     if (res.ok && contentType.includes('application/json')) {
       const json = await res.json();
       if (json.success && Array.isArray(json.bookings)) {
         serverBookings = json.bookings;
+        serverMeta = json;
       }
     }
   } catch (err) {
@@ -212,13 +220,32 @@ export const getAllBookingsAdmin = async () => {
     (a, b) => new Date(b.purchased_at || b.created_at || 0) - new Date(a.purchased_at || a.created_at || 0)
   );
 
-  return { data: merged, error: null };
+  return { data: merged, meta: serverMeta, error: null };
 };
 
 /**
  * Admins only: fetches single booking details.
  */
 export const getAdminBookingDetails = async (bookingNumber) => {
+  // Check authoritative server API first with staff Bearer JWT
+  try {
+    const headers = await getStaffAuthHeaders();
+    const res = await fetch('/api/admin-bookings', { headers });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const json = await res.json();
+      if (json.success && Array.isArray(json.bookings)) {
+        const found = json.bookings.find(b => b.booking_number === bookingNumber || b.id === bookingNumber);
+        if (found) {
+          const emailLogs = Array.isArray(json.emailLogs)
+            ? json.emailLogs.filter((l) => l.booking_reference === found.booking_number)
+            : [];
+          return { data: found, emailLogs, error: null };
+        }
+      }
+    }
+  } catch (_) {}
+
   try {
     const { data, error } = await supabase
       .from('bookings')
@@ -238,21 +265,8 @@ export const getAdminBookingDetails = async (bookingNumber) => {
       .eq('booking_number', bookingNumber)
       .maybeSingle();
 
-    if (!error && data) return { data, error: null };
+    if (!error && data) return { data, emailLogs: [], error: null };
   } catch (e) {}
-
-  // Check authoritative server API
-  try {
-    const res = await fetch('/api/admin-bookings');
-    const contentType = res.headers.get('content-type') || '';
-    if (res.ok && contentType.includes('application/json')) {
-      const json = await res.json();
-      if (json.success && Array.isArray(json.bookings)) {
-        const found = json.bookings.find(b => b.booking_number === bookingNumber || b.id === bookingNumber);
-        if (found) return { data: found, error: null };
-      }
-    }
-  } catch (_) {}
 
   if (typeof window !== 'undefined') {
     try {
@@ -363,5 +377,53 @@ export const updateBookingPaymentStatus = async (bookingNumber, { paymentStatus,
 };
 
 export const createBooking = createPendingBooking;
+
+/**
+ * QA #71: Verified customer self-service E-Ticket resend.
+ * Preserves original booking, ticket IDs, seat numbers & QR pass.
+ */
+export const customerResendTickets = async (bookingNumber) => {
+  const headers = await getStaffAuthHeaders();
+  if (!headers.Authorization) {
+    throw new Error('Please sign in to resend your E-Tickets.');
+  }
+  const res = await fetch('/api/admin-bookings', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      action: 'customer_resend_tickets',
+      booking_number: bookingNumber,
+    }),
+  });
+  const json = await res.json();
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || 'Could not resend E-Tickets right now.');
+  }
+  return json;
+};
+
+/**
+ * QA #72: Verified customer booking cancellation request.
+ */
+export const requestCustomerCancellation = async (bookingNumber, reason) => {
+  const headers = await getStaffAuthHeaders();
+  if (!headers.Authorization) {
+    throw new Error('Please sign in to request booking cancellation.');
+  }
+  const res = await fetch('/api/admin-bookings', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      action: 'customer_cancel_request',
+      booking_number: bookingNumber,
+      reason,
+    }),
+  });
+  const json = await res.json();
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || 'Could not submit cancellation request.');
+  }
+  return json;
+};
 
 

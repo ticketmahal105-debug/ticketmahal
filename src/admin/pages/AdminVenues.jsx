@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Plus, Search, MapPin, Edit, Trash2, Eye, ExternalLink, Calendar, Receipt, Users, AlertCircle, X, ShieldAlert } from 'lucide-react';
 import { buildVenueMapLinks } from '../../utils/mapUtils';
+import { adminFetch } from '../../utils/adminApi';
 
 const AdminVenues = () => {
   const [venues, setVenues] = useState([]);
@@ -129,7 +130,7 @@ const AdminVenues = () => {
         longitude: formData.longitude !== '' ? Number(formData.longitude) : null
       };
 
-      const res = await fetch('/api/admin-venues', {
+      const res = await adminFetch('/api/admin-venues', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -158,7 +159,7 @@ const AdminVenues = () => {
     if (!confirmed) return;
 
     try {
-      const res = await fetch('/api/admin-venues', {
+      const res = await adminFetch('/api/admin-venues', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: venue.id })

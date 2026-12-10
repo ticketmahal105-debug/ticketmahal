@@ -4,6 +4,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { AlertCircle, Mail, ArrowRight, Clock } from 'lucide-react';
 import { supabase, initialAuthCallbackState, clearInitialAuthCallbackState } from '../lib/supabase';
 import { consumeAuthReturnPath } from '../services/cartService';
+import { isSafeRelativeRedirectPath } from '../utils/cancellationUtils';
 import Navbar from '../components/Navbar';
 import { usePageSeo } from '../utils/seoUtils';
 
@@ -100,7 +101,7 @@ const AuthCallback = () => {
       }
       window.history.replaceState({}, document.title, window.location.pathname);
       const pendingReturnPath = consumeAuthReturnPath();
-      if (pendingReturnPath && pendingReturnPath.startsWith('/')) {
+      if (isSafeRelativeRedirectPath(pendingReturnPath)) {
         navigate(pendingReturnPath, { replace: true });
         return;
       }

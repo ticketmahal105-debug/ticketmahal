@@ -101,7 +101,7 @@ export default function TermsPage() {
                 Ticket Pricing, Currencies & UAE VAT
               </h2>
               <p>
-                All prices quoted on Ticket Mahal are displayed in <strong>United Arab Emirates Dirhams (AED)</strong> and are inclusive of standard 5% UAE Value Added Tax (VAT) as mandated by the UAE Federal Tax Authority (FTA).
+                All prices quoted on Ticket Mahal are processed in <strong>United Arab Emirates Dirhams (AED)</strong>. Applicable 5% UAE Value Added Tax (VAT) is clearly itemized prior to checkout (or explicitly labeled as included where configured for VAT-inclusive events) in accordance with UAE Federal Tax Authority (FTA) guidelines.
               </p>
               <p>
                 Any applicable booking fees, venue facility charges, or payment handling fees are transparently itemized prior to final payment submission. Ticket Mahal does not add undisclosed surcharges at checkout.

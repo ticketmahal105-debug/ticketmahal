@@ -1,10 +1,14 @@
-import { createContext, useState, useEffect } from 'react';
+import { createContext, useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { isStaffRole, normalizeStaffRole, resolveStaffPermissions } from '../utils/rbacUtils';
 
 export const AuthContext = createContext({
   user: null,
   session: null,
   loading: true,
+  staffProfile: null,
+  staffLoading: true,
+  refreshStaffProfile: async () => {},
   signUp: async () => {},
   signIn: async () => {},
   signOut: async () => {},
@@ -16,16 +20,92 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [staffProfile, setStaffProfile] = useState(null);
+  const [staffLoading, setStaffLoading] = useState(true);
+
+  const loadAuthoritativeStaffProfile = useCallback(async (activeSession) => {
+    const activeUser = activeSession?.user;
+    if (!activeUser) {
+      setStaffProfile(null);
+      setStaffLoading(false);
+      return null;
+    }
+
+    setStaffLoading(true);
+    try {
+      // 1. Authoritative server RBAC verification using verified Supabase JWT
+      if (activeSession?.access_token) {
+        try {
+          const res = await fetch('/api/admin-bookings?action=me', {
+            headers: { Authorization: `Bearer ${activeSession.access_token}` },
+          });
+          const cType = res.headers.get('content-type') || '';
+          if (res.ok && cType.includes('application/json')) {
+            const json = await res.json();
+            if (json.success && json.staff) {
+              const resolved = {
+                ...json.staff,
+                permissions: resolveStaffPermissions(json.staff),
+              };
+              setStaffProfile(resolved);
+              setStaffLoading(false);
+              return resolved;
+            }
+          }
+        } catch (_) {}
+      }
+
+      // 2. Fallback to RLS-protected profiles table (never trusts user_metadata)
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('id, email, first_name, last_name, role, status, is_disabled')
+        .eq('id', activeUser.id)
+        .maybeSingle();
+
+      const fallbackRole = normalizeStaffRole(prof?.role || 'customer');
+      const fallbackStaff = isStaffRole(fallbackRole)
+        ? {
+            id: activeUser.id,
+            user_id: activeUser.id,
+            email: activeUser.email,
+            name: `${prof?.first_name || ''} ${prof?.last_name || ''}`.trim() || activeUser.email,
+            role: fallbackRole,
+            status: prof?.is_disabled || prof?.status === 'disabled' ? 'disabled' : 'active',
+            is_disabled: Boolean(prof?.is_disabled || prof?.status === 'disabled'),
+            assigned_events: [],
+          }
+        : {
+            id: activeUser.id,
+            user_id: activeUser.id,
+            email: activeUser.email,
+            role: 'customer',
+            status: 'customer',
+            is_disabled: false,
+            assigned_events: [],
+          };
+
+      fallbackStaff.permissions = resolveStaffPermissions(fallbackStaff);
+      setStaffProfile(fallbackStaff);
+      return fallbackStaff;
+    } catch (_) {
+      setStaffProfile(null);
+      return null;
+    } finally {
+      setStaffLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const initializeAuth = async () => {
       try {
-        const { data: { session }, error } = await supabase.auth.getSession();
+        const { data: { session: curSession }, error } = await supabase.auth.getSession();
         if (error) throw error;
-        setSession(session);
-        setUser(session?.user ?? null);
+        setSession(curSession);
+        setUser(curSession?.user ?? null);
+        await loadAuthoritativeStaffProfile(curSession);
       } catch (error) {
         console.error('Error getting session:', error.message);
+        setStaffLoading(false);
       } finally {
         setLoading(false);
       }
@@ -34,15 +114,16 @@ export const AuthProvider = ({ children }) => {
     initializeAuth();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        setSession(session);
-        setUser(session?.user ?? null);
+      (_event, nextSession) => {
+        setSession(nextSession);
+        setUser(nextSession?.user ?? null);
         setLoading(false);
+        loadAuthoritativeStaffProfile(nextSession);
       }
     );
 
     return () => subscription.unsubscribe();
-  }, []);
+  }, [loadAuthoritativeStaffProfile]);
 
   const signUp = async (email, password, metadata) => {
     const normalizedEmail = (email || '').trim();
@@ -75,11 +156,27 @@ export const AuthProvider = ({ children }) => {
   };
 
   const signOut = async () => {
+    if (session?.access_token && isStaffRole(staffProfile?.role)) {
+      fetch('/api/admin-bookings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ action: 'log_auth_event', eventType: 'admin_logout' }),
+      }).catch(() => {});
+    }
+    setStaffProfile(null);
     return await supabase.auth.signOut();
   };
 
   const resetPassword = async (email, redirectTo) => {
     const normalizedEmail = (email || '').trim();
+    fetch('/api/admin-bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'log_auth_event', eventType: 'password_reset_requested', email: normalizedEmail }),
+    }).catch(() => {});
     return await supabase.auth.resetPasswordForEmail(normalizedEmail, {
       redirectTo,
     });
@@ -114,6 +211,9 @@ export const AuthProvider = ({ children }) => {
     user,
     session,
     loading,
+    staffProfile,
+    staffLoading,
+    refreshStaffProfile: () => loadAuthoritativeStaffProfile(session),
     signUp,
     signIn,
     signInWithGoogle,

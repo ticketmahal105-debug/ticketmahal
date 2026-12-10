@@ -58,6 +58,7 @@ import AdminPromoCodes from './admin/pages/AdminPromoCodes';
 import AdminCategories from './admin/pages/AdminCategories';
 import AdminVenues from './admin/pages/AdminVenues';
 import AdminReports from './admin/pages/AdminReports';
+import AdminCheckIn from './admin/pages/AdminCheckIn';
 import { usePageSeo } from './utils/seoUtils';
 
 function Home() {
@@ -216,7 +217,19 @@ function App() {
             element={<ViewTicketPage />} 
           />
           <Route 
+            path="/tickets/download/:token" 
+            element={<ViewTicketPage />} 
+          />
+          <Route 
+            path="/e-ticket/:token" 
+            element={<ViewTicketPage />} 
+          />
+          <Route 
             path="/view-ticket/:bookingOrTicketId" 
+            element={<ViewTicketPage />} 
+          />
+          <Route 
+            path="/ticket/:bookingOrTicketId" 
             element={<ViewTicketPage />} 
           />
           <Route 
@@ -278,6 +291,8 @@ function App() {
             <Route path="categories" element={<AdminCategories />} />
             <Route path="venues" element={<AdminVenues />} />
             <Route path="reports" element={<AdminReports />} />
+            <Route path="checkin" element={<AdminCheckIn />} />
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
 
           {/* Branded 404 Catch-All Route for invalid URLs */}

@@ -1,10 +1,15 @@
 import { useState, useEffect } from 'react';
 import { Search, CheckCircle2, XCircle } from 'lucide-react';
 import { getAllTicketsAdmin } from '../../services/ticketsService';
-import { supabase } from '../../lib/supabase';
 import { formatGstDateTime } from '../../utils/dateUtils';
+import { adminFetch } from '../../utils/adminApi';
+import { useAuth } from '../../hooks/useAuth';
+import { hasPermission } from '../../utils/rbacUtils';
 
 const AdminTickets = () => {
+  const { staffProfile } = useAuth();
+  const canScan = hasPermission(staffProfile, 'scan_tickets');
+  const canReverse = hasPermission(staffProfile, 'reverse_checkin');
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -24,37 +29,42 @@ const AdminTickets = () => {
   };
 
   const handleToggleUsed = async (ticket) => {
-    const action = ticket.status === 'used' ? 'reactivate' : 'check_in';
-    const newStatus = action === 'check_in' ? 'used' : 'valid';
-    const usedAt = action === 'check_in' ? new Date().toISOString() : null;
+    const isCurrentlyUsed = ticket.status === 'used' || ticket.status === 'checked_in';
+    if (isCurrentlyUsed && !canReverse) {
+      alert('Only authorized Owner / Super Admin staff can reverse a check-in.');
+      return;
+    }
+    if (!isCurrentlyUsed && !canScan) {
+      alert('You do not have permission to check in tickets.');
+      return;
+    }
+
+    let reason = '';
+    if (isCurrentlyUsed) {
+      const promptRes = window.prompt(`Reverse check-in for ${ticket.ticket_number || ticket.id}? Enter mandatory audit reason:`);
+      if (!promptRes || !promptRes.trim()) return;
+      reason = promptRes.trim();
+    } else if (!window.confirm(`Check in ticket ${ticket.ticket_number || ticket.id}?`)) {
+      return;
+    }
+
+    const action = isCurrentlyUsed ? 'reverse_checkin' : 'check_in';
+    const newStatus = isCurrentlyUsed ? 'valid' : 'used';
+    const usedAt = isCurrentlyUsed ? null : new Date().toISOString();
 
     try {
-      let updated = false;
-      try {
-        const res = await fetch('/api/admin-bookings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ticket_number: ticket.ticket_number || ticket.id,
-            action
-          })
-        });
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-          const json = await res.json();
-          if (json.success) updated = true;
-        }
-      } catch (_) {}
-
-      // Fallback direct Supabase update
-      if (!updated) {
-        try {
-          await supabase
-            .from('tickets')
-            .update({ status: newStatus, checked_in_at: usedAt })
-            .or(`ticket_number.eq.${ticket.ticket_number || ticket.id},id.eq.${ticket.id || ticket.ticket_number}`);
-          updated = true;
-        } catch (_) {}
+      const res = await adminFetch('/api/admin-bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ticket_number: ticket.ticket_number || ticket.id,
+          action,
+          ...(reason ? { reason } : {}),
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to update ticket status.');
       }
 
       setTickets(prev => prev.map(t => 
@@ -63,7 +73,7 @@ const AdminTickets = () => {
           : t
       ));
     } catch (err) {
-      console.error('Error toggling ticket check-in:', err);
+      alert(err.message || 'Error updating ticket check-in.');
     }
   };
 

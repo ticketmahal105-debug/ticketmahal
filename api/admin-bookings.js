@@ -2,6 +2,11 @@ import {
   getAllBookingsFromStore, 
   getAllTicketsFromStore, 
   getAllActivitiesFromStore,
+  getAllStaffMembersFromStore,
+  upsertStaffMemberToStore,
+  deleteStaffMemberFromStore,
+  getAllEmailLogsFromStore,
+  getAllCheckInsFromStore,
   saveBookingToStore 
 } from '../server/services/persistenceService.js';
 import { 
@@ -11,16 +16,333 @@ import {
 } from '../server/services/fulfillmentService.js';
 import { getActivities } from '../server/services/activityService.js';
 import { getAdminReservationsSnapshot } from '../server/services/cartService.js';
+import {
+  resolveVerifiedAuthUser,
+  resolveAuthoritativeStaffMember,
+  requireStaffPermission,
+  recordSecurityAudit,
+  setNoStoreSecurityHeaders,
+  checkRateLimit,
+  incrementRateLimit
+} from '../server/services/adminAuthService.js';
+import {
+  executeAdminCancelBooking,
+  executeAdminRefundUpdate,
+  executeAdminResendTickets,
+  executeCustomerResendTickets,
+  executeCustomerCancellationRequest,
+  executeAdminRejectCancellationRequest,
+  handleResendWebhookEvent,
+  executeScheduleChangeNotification
+} from '../server/services/adminBookingsOpsService.js';
+import {
+  ALL_PERMISSIONS,
+  STAFF_ROLES,
+  hasPermission,
+  isStaffRole,
+  isSuperAdminRole,
+  normalizeStaffRole
+} from '../src/utils/rbacUtils.js';
 import { dummyMovies } from '../src/data/dummyMovies.js';
 
 export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
+  setNoStoreSecurityHeaders(res);
 
-  if (req.method === 'POST') {
+  // 1. Current Verified Staff Profile Self-Check (?action=me)
+  if (req.method === 'GET' && req.query?.action === 'me') {
+    const auth = await resolveVerifiedAuthUser(req);
+    if (!auth.user) {
+      return res.status(auth.statusCode || 401).json({ success: false, error: auth.error || 'Authentication required.' });
+    }
+    const staff = await resolveAuthoritativeStaffMember(auth.user, auth.supabase);
+    return res.status(200).json({ success: true, staff });
+  }
+
+  // 2. Security Auth Event Logging (never stores passwords or tokens)
+  if (req.method === 'POST' && req.body?.action === 'log_auth_event') {
+    const { eventType, email } = req.body || {};
+    const auth = await resolveVerifiedAuthUser(req);
+    const rateKey = `authlog:${String(email || auth.user?.email || 'anon').toLowerCase()}`;
+    const rl = checkRateLimit(rateKey, 20, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return res.status(429).json({ success: false, error: 'Too many authentication requests.' });
+    }
+    incrementRateLimit(rateKey, 5 * 60 * 1000);
+
+    const allowedEvents = new Set(['login_success', 'login_failed', 'admin_logout', 'password_reset_requested', 'unauthorized_admin_access']);
+    if (!allowedEvents.has(eventType)) {
+      return res.status(400).json({ success: false, error: 'Unsupported auth audit event.' });
+    }
+    if (eventType === 'unauthorized_admin_access' && !auth.user) {
+      return res.status(401).json({ success: false, error: 'Authentication required for security audit event.' });
+    }
+
+    await recordSecurityAudit({
+      action: eventType,
+      actor: auth.user?.email || String(email || 'Anonymous'),
+      actorEmail: auth.user?.email || String(email || ''),
+      targetEmail: String(email || auth.user?.email || ''),
+      status: eventType === 'login_failed' || eventType === 'unauthorized_admin_access' ? 'failed' : 'success',
+      details: eventType === 'login_failed'
+        ? 'Failed authentication attempt recorded'
+        : eventType === 'unauthorized_admin_access'
+          ? `Unauthorized admin route access attempt: ${String(req.body?.path || '/admin').slice(0, 120)}`
+          : `Authentication event: ${eventType.replace(/_/g, ' ')}`,
+      supabase: auth.supabase,
+    });
+    return res.status(200).json({ success: true });
+  }
+
+  // Resend Delivery Status Webhook (Svix HMAC-SHA256 authenticated)
+  if (req.method === 'POST' && (req.query?.action === 'resend_webhook' || req.body?.action === 'resend_webhook')) {
+    const whRes = await handleResendWebhookEvent({
+      payload: req.body,
+      rawBody: typeof req.rawBody === 'string' ? req.rawBody : null,
+      headers: req.headers,
+    });
+    return res.status(whRes.statusCode || 200).json(whRes);
+  }
+
+  // Verified Customer Self-Service Actions (strict ownership checked server-side)
+  if (req.method === 'POST' && (req.body?.action === 'customer_resend_tickets' || req.body?.action === 'customer_cancel_request')) {
+    const auth = await resolveVerifiedAuthUser(req);
+    if (!auth.user) {
+      return res.status(auth.statusCode || 401).json({ success: false, error: auth.error || 'Authentication required.' });
+    }
+    if (req.body.action === 'customer_resend_tickets') {
+      const resPayload = await executeCustomerResendTickets({
+        bookingNumber: req.body?.booking_number,
+        user: auth.user,
+        supabase: auth.supabase,
+      });
+      return res.status(resPayload.statusCode || 200).json(resPayload);
+    }
+    const cancelRes = await executeCustomerCancellationRequest({
+      bookingNumber: req.body?.booking_number,
+      reason: req.body?.reason,
+      user: auth.user,
+      supabase: auth.supabase,
+    });
+    return res.status(cancelRes.statusCode || 200).json(cancelRes);
+  }
+
+  // 3. Enforce Verified Staff Authentication & Permissions on ALL Admin Operations
+  if (req.method === 'POST' || req.method === 'DELETE') {
     const { action, booking, tickets, ticket_number } = req.body || {};
 
-    // Allows checking in or reactivating tickets
-    if (action === 'check_in' || action === 'reactivate' || action === 'cancel_ticket') {
+    if (action === 'staff_upsert' || action === 'staff_status' || action === 'staff_delete') {
+      const authCheck = await requireStaffPermission(req, res, 'manage_staff');
+      if (!authCheck.authorized) return;
+
+      if (action === 'staff_delete') {
+        const targetId = req.body?.id || req.body?.email;
+        if (targetId && (targetId === authCheck.user.id || String(targetId).toLowerCase() === String(authCheck.user.email).toLowerCase())) {
+          return res.status(400).json({ success: false, error: 'You cannot delete your own active Owner account.' });
+        }
+        const removed = deleteStaffMemberFromStore(targetId);
+        if (authCheck.supabase && removed?.id) {
+          try { await authCheck.supabase.from('staff_members').delete().eq('id', removed.id); } catch (_) {}
+        }
+        await recordSecurityAudit({
+          action: 'staff_removed',
+          actor: authCheck.staff.email,
+          targetEmail: removed?.email || String(targetId || ''),
+          details: `Staff access removed for ${removed?.email || targetId}`,
+          supabase: authCheck.supabase,
+        });
+        return res.status(200).json({ success: true, removed });
+      }
+
+      if (action === 'staff_status') {
+        const { id, email: targetEmail, is_disabled } = req.body || {};
+        const cleanEmail = String(targetEmail || '').trim().toLowerCase();
+        if (cleanEmail && cleanEmail === String(authCheck.user.email || '').toLowerCase() && is_disabled) {
+          return res.status(400).json({ success: false, error: 'You cannot disable your own active administrator account.' });
+        }
+        const saved = upsertStaffMemberToStore({
+          id,
+          email: cleanEmail,
+          is_disabled: Boolean(is_disabled),
+          status: is_disabled ? 'disabled' : 'active',
+        });
+        if (authCheck.supabase && saved) {
+          try {
+            await authCheck.supabase.from('staff_members').upsert([{
+              id: saved.id,
+              email: saved.email,
+              name: saved.name,
+              role: saved.role,
+              is_disabled: saved.is_disabled,
+              status: saved.status,
+              assigned_events: saved.assigned_events || [],
+              custom_permissions: saved.custom_permissions || [],
+            }]);
+            if (saved.user_id) {
+              await authCheck.supabase.from('profiles').update({
+                is_disabled: saved.is_disabled,
+                status: saved.status,
+              }).eq('id', saved.user_id);
+            }
+          } catch (_) {}
+        }
+        await recordSecurityAudit({
+          action: is_disabled ? 'staff_disabled' : 'staff_activated',
+          actor: authCheck.staff.email,
+          targetEmail: saved?.email || cleanEmail,
+          details: `Staff account ${saved?.email || cleanEmail} ${is_disabled ? 'disabled' : 'activated'} by ${authCheck.staff.email}`,
+          supabase: authCheck.supabase,
+        });
+        return res.status(200).json({ success: true, staff: saved });
+      }
+
+      // staff_upsert (Create/Invite or Edit Role/Permissions/Event Scope)
+      const payload = req.body?.staff || req.body || {};
+      const cleanEmail = String(payload.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({ success: false, error: 'A valid staff email address is required.' });
+      }
+      const nextRole = normalizeStaffRole(payload.role || 'booking_support');
+      if (!STAFF_ROLES.includes(nextRole)) {
+        return res.status(400).json({ success: false, error: 'Invalid staff role selected.' });
+      }
+
+      // Match existing Supabase auth profile if already registered
+      let matchedUserId = payload.user_id || null;
+      if (!matchedUserId && authCheck.supabase) {
+        try {
+          const { data: prof } = await authCheck.supabase.from('profiles').select('id').eq('email', cleanEmail).maybeSingle();
+          if (prof?.id) matchedUserId = prof.id;
+        } catch (_) {}
+      }
+
+      const saved = upsertStaffMemberToStore({
+        id: payload.id || undefined,
+        user_id: matchedUserId,
+        email: cleanEmail,
+        name: String(payload.name || cleanEmail.split('@')[0]).trim(),
+        role: nextRole,
+        status: payload.is_disabled ? 'disabled' : 'active',
+        is_disabled: Boolean(payload.is_disabled),
+        assigned_events: Array.isArray(payload.assigned_events) ? payload.assigned_events.filter(Boolean) : [],
+        custom_permissions: Array.isArray(payload.custom_permissions) ? payload.custom_permissions.filter((p) => ALL_PERMISSIONS.includes(p)) : [],
+        revoked_permissions: Array.isArray(payload.revoked_permissions) ? payload.revoked_permissions.filter((p) => ALL_PERMISSIONS.includes(p)) : [],
+        invited_by: authCheck.staff.email,
+      });
+
+      if (authCheck.supabase && saved) {
+        try {
+          await authCheck.supabase.from('staff_members').upsert([{
+            id: saved.id,
+            user_id: saved.user_id || null,
+            email: saved.email,
+            name: saved.name,
+            role: saved.role,
+            status: saved.status,
+            is_disabled: saved.is_disabled,
+            assigned_events: saved.assigned_events,
+            custom_permissions: saved.custom_permissions,
+            revoked_permissions: saved.revoked_permissions,
+          }]);
+          if (matchedUserId) {
+            await authCheck.supabase.from('profiles').update({
+              role: saved.role,
+              is_disabled: saved.is_disabled,
+              status: saved.status,
+            }).eq('id', matchedUserId);
+          }
+        } catch (_) {}
+      }
+
+      await recordSecurityAudit({
+        action: payload.id ? 'staff_permissions_updated' : 'staff_invited',
+        actor: authCheck.staff.email,
+        targetEmail: saved.email,
+        details: `Staff role "${saved.role}" configured for ${saved.email} by ${authCheck.staff.email}`,
+        supabase: authCheck.supabase,
+      });
+
+      return res.status(200).json({ success: true, staff: saved });
+    }
+
+    if (action === 'cancel_booking') {
+      const authCheck = await requireStaffPermission(req, res, 'cancel_bookings');
+      if (!authCheck.authorized) return;
+      const result = await executeAdminCancelBooking({
+        bookingNumber: req.body?.booking_number,
+        reason: req.body?.reason,
+        releaseInventory: req.body?.releaseInventory !== false,
+        simulateDemoRefund: Boolean(req.body?.simulateDemoRefund),
+        notifyCustomer: req.body?.notifyCustomer !== false,
+        overrideCheckedIn: Boolean(req.body?.overrideCheckedIn),
+        staff: authCheck.staff,
+        supabase: authCheck.supabase,
+      });
+      return res.status(result.statusCode || 200).json(result);
+    }
+
+    if (action === 'reject_cancellation') {
+      const authCheck = await requireStaffPermission(req, res, 'cancel_bookings');
+      if (!authCheck.authorized) return;
+      const result = await executeAdminRejectCancellationRequest({
+        bookingNumber: req.body?.booking_number,
+        reason: req.body?.reason,
+        staff: authCheck.staff,
+        supabase: authCheck.supabase,
+      });
+      return res.status(result.statusCode || 200).json(result);
+    }
+
+    if (action === 'manage_refund') {
+      const targetPerm = req.body?.nextStatus === 'requested' ? ['request_refund', 'approve_refund'] : 'approve_refund';
+      const authCheck = await requireStaffPermission(req, res, targetPerm);
+      if (!authCheck.authorized) return;
+      const result = await executeAdminRefundUpdate({
+        bookingNumber: req.body?.booking_number,
+        nextStatus: req.body?.nextStatus,
+        refundAmount: req.body?.refundAmount,
+        notes: req.body?.notes,
+        staff: authCheck.staff,
+        supabase: authCheck.supabase,
+      });
+      return res.status(result.statusCode || 200).json(result);
+    }
+
+    if (action === 'resend_tickets') {
+      const authCheck = await requireStaffPermission(req, res, 'resend_tickets');
+      if (!authCheck.authorized) return;
+      const result = await executeAdminResendTickets({
+        bookingNumber: req.body?.booking_number,
+        staff: authCheck.staff,
+        supabase: authCheck.supabase,
+      });
+      return res.status(result.statusCode || 200).json(result);
+    }
+
+    if (action === 'notify_schedule_change') {
+      const authCheck = await requireStaffPermission(req, res, 'edit_event', { eventId: req.body?.event?.id });
+      if (!authCheck.authorized) return;
+      const result = await executeScheduleChangeNotification({
+        eventRecord: req.body?.event,
+        summaryMessage: req.body?.summaryMessage || '',
+        staff: authCheck.staff,
+      });
+      return res.status(result.statusCode || 200).json(result);
+    }
+
+    // Allows authorized gate/admin staff to check in, reactivate (reverse check-in), or cancel individual tickets
+    if (action === 'check_in' || action === 'reactivate' || action === 'reverse_checkin' || action === 'cancel_ticket') {
+      const reqPerm = (action === 'reactivate' || action === 'reverse_checkin')
+        ? 'reverse_checkin'
+        : (action === 'cancel_ticket' ? 'cancel_bookings' : 'scan_tickets');
+      const authCheck = await requireStaffPermission(req, res, reqPerm);
+      if (!authCheck.authorized) return;
+
+      const isReversal = action === 'reactivate' || action === 'reverse_checkin';
+      if (isReversal && !req.body?.reason) {
+        return res.status(400).json({ success: false, error: 'A valid reason is required to reverse a check-in.' });
+      }
+
       const newStatus = action === 'check_in' ? 'used' : (action === 'cancel_ticket' ? 'cancelled' : 'valid');
       const usedAt = action === 'check_in' ? new Date().toISOString() : null;
 
@@ -30,18 +352,31 @@ export default async function handler(req, res) {
       if (target) {
         target.status = newStatus;
         target.checked_in_at = usedAt;
+        target.used_at = usedAt;
+        if (isReversal) {
+          target.reversal_reason = req.body.reason;
+          target.reversed_by = authCheck.staff.email;
+          target.reversed_at = new Date().toISOString();
+        }
       }
 
       // Update in Supabase
-      const supabase = getSupabaseAdmin();
-      if (supabase) {
+      if (authCheck.supabase) {
         try {
-          await supabase
+          await authCheck.supabase
             .from('tickets')
             .update({ status: newStatus, checked_in_at: usedAt })
             .or(`ticket_number.eq.${ticket_number},id.eq.${ticket_number}`);
         } catch (_) {}
       }
+
+      await recordSecurityAudit({
+        action: isReversal ? 'checkin_reversed' : (action === 'cancel_ticket' ? 'ticket_cancelled' : 'ticket_checked_in'),
+        actor: authCheck.staff.email,
+        bookingReference: target?.booking_reference || '',
+        details: `${ticket_number} -> ${newStatus} by ${authCheck.staff.email}${req.body?.reason ? ` (Reason: ${req.body.reason})` : ''}`,
+        supabase: authCheck.supabase,
+      });
 
       return res.status(200).json({ 
         success: true, 
@@ -50,8 +385,10 @@ export default async function handler(req, res) {
       });
     }
 
-    // Allows client to sync a newly created booking into the authoritative persistent store
+    // Allows authorized staff to sync a booking record
     if (booking) {
+      const authCheck = await requireStaffPermission(req, res, 'view_bookings');
+      if (!authCheck.authorized) return;
       saveBookingToStore(booking, tickets || []);
       if (booking.booking_number) {
         serverBookingRegistry.set(booking.booking_number, booking);
@@ -61,10 +398,16 @@ export default async function handler(req, res) {
       }
       return res.status(200).json({ success: true, message: 'Booking synced to admin store.' });
     }
+
+    return res.status(400).json({ success: false, error: 'Unsupported admin action.' });
   }
 
+  // Enforce authenticated staff role on GET /api/admin-bookings
+  const getAuth = await requireStaffPermission(req, res, ['view_bookings', 'view_financial_reports', 'scan_tickets', 'view_audit_logs', 'manage_staff']);
+  if (!getAuth.authorized) return;
+
   try {
-    const supabase = getSupabaseAdmin();
+    const supabase = getAuth.supabase || getSupabaseAdmin();
 
     // 1. Collect bookings from persistence store and in-memory registry
     const persistentBookings = getAllBookingsFromStore();
@@ -219,11 +562,44 @@ export default async function handler(req, res) {
 
     const reservations = getAdminReservationsSnapshot();
 
+    const staffPerms = new Set(getAuth.staff?.permissions || []);
+    const canSeeStaff = hasPermission({ ...getAuth.staff, permissions: staffPerms }, 'manage_staff');
+    let staffList = [];
+    if (canSeeStaff) {
+      let dbStaff = [];
+      if (supabase) {
+        try {
+          const { data: sData } = await supabase.from('staff_members').select('*').order('created_at', { ascending: false });
+          if (Array.isArray(sData)) dbStaff = sData;
+        } catch (_) {}
+      }
+      const sMap = new Map();
+      [...getAllStaffMembersFromStore(), ...dbStaff].forEach((s) => {
+        if (s?.email) sMap.set(s.email.toLowerCase(), s);
+      });
+      // Ensure logged-in super admin appears in staff directory
+      if (isSuperAdminRole(getAuth.staff?.role) && getAuth.staff?.email && !sMap.has(getAuth.staff.email.toLowerCase())) {
+        sMap.set(getAuth.staff.email.toLowerCase(), {
+          id: getAuth.staff.id,
+          user_id: getAuth.user?.id,
+          email: getAuth.staff.email,
+          name: getAuth.staff.name,
+          role: getAuth.staff.role,
+          status: 'active',
+          is_disabled: false,
+        });
+      }
+      staffList = Array.from(sMap.values());
+    }
+
     return res.status(200).json({
       success: true,
       bookings: allBookings,
       tickets: allTickets,
       activities: activities,
+      emailLogs: getAllEmailLogsFromStore(),
+      checkIns: getAllCheckInsFromStore(),
+      ...(canSeeStaff ? { staffMembers: staffList } : {}),
       reservations,
       stats: {
         revenue: totalRealRevenue,

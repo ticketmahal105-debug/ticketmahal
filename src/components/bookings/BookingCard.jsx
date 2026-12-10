@@ -65,6 +65,16 @@ const BookingCard = ({ booking }) => {
           <div className="flex flex-wrap items-center gap-2 mb-2">
             <BookingStatusBadge status={booking.booking_status} />
             <PaymentStatusBadge status={booking.payment_status} />
+            {booking.cancellation_status === 'requested' && booking.booking_status !== 'cancelled' && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wider bg-amber-50 text-amber-800 border border-amber-200">
+                Cancellation Pending Review
+              </span>
+            )}
+            {booking.cancellation_status === 'rejected' && booking.booking_status !== 'cancelled' && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wider bg-stone-100 text-stone-700 border border-stone-200">
+                Cancellation Declined
+              </span>
+            )}
           </div>
           <h3 className="font-playfair text-xl text-ticket-charcoal font-semibold truncate">
             {event?.event_name || 'Event'}

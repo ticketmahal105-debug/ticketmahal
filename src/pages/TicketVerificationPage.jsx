@@ -5,6 +5,9 @@ import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { formatGstFull } from '../utils/dateUtils';
 import { usePageSeo } from '../utils/seoUtils';
+import { useAuth } from '../hooks/useAuth';
+import { hasPermission } from '../utils/rbacUtils';
+import { getStaffAuthHeaders } from '../utils/adminApi';
 
 /**
  * Ticket Mahal Official Scanner & Verification Page
@@ -13,6 +16,8 @@ import { usePageSeo } from '../utils/seoUtils';
 export default function TicketVerificationPage() {
   usePageSeo({ title: 'Ticket Verification | Ticket Mahal', noindex: true });
   const { token } = useParams();
+  const { staffProfile } = useAuth();
+  const canScanTickets = hasPermission(staffProfile, 'scan_tickets');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [checkInLoading, setCheckInLoading] = useState(false);
@@ -39,11 +44,13 @@ export default function TicketVerificationPage() {
   }, [token]);
 
   const handleCheckIn = async () => {
+    if (!canScanTickets) return;
     setCheckInLoading(true);
     try {
+      const headers = await getStaffAuthHeaders();
       const res = await fetch('/api/verify-ticket', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ token, checkIn: true })
       });
       const json = await res.json();
@@ -163,8 +170,8 @@ export default function TicketVerificationPage() {
                 </div>
               </div>
 
-              {/* Action Button for Staff */}
-              {data.status !== 'CHECKED_IN' && (
+              {/* Action Button for Authorized Staff Only */}
+              {canScanTickets && data.status !== 'CHECKED_IN' && (
                 <button
                   onClick={handleCheckIn}
                   disabled={checkInLoading}

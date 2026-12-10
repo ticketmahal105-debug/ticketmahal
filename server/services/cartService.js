@@ -9,7 +9,8 @@ import {
   getActiveSeatHoldsFromStore,
   upsertSeatHoldToStore,
   releaseSeatHoldInStore,
-  expireStaleCartsAndHoldsInStore
+  expireStaleCartsAndHoldsInStore,
+  getBlockedSeatsForSession
 } from './persistenceService.js';
 import { validatePromoCodeServer } from './promoService.js';
 import { logActivity } from './activityService.js';
@@ -434,10 +435,13 @@ export async function upsertCartSelection({
     }
 
     const activeHeldOtherSet = getActiveHeldSeatsSet(session, excludeHoldRef, now);
+    const blockedSeatsList = getBlockedSeatsForSession(eventKey, effectiveSessionId);
+    const blockedSeatsSet = new Set(blockedSeatsList);
+    const unavailableSeatsSet = new Set([...session.soldSeats, ...blockedSeatsSet]);
 
     // Availability & Sales Window Check
     const availability = evaluateEventAvailability(eventRecord, {
-      soldSeats: session.soldSeats,
+      soldSeats: unavailableSeatsSet,
       activeHeldSeats: activeHeldOtherSet,
       bookings: getAllBookingsFromStore(),
       tickets: getAllTicketsFromStore(),
@@ -515,6 +519,17 @@ export async function upsertCartSelection({
           });
         }
         return { statusCode: 400, success: false, code: 'EMPTY_SELECTION', error: 'Please select at least one seat.' };
+      }
+
+      const blockedConflict = cleanSeats.filter((s) => blockedSeatsSet.has(s));
+      if (blockedConflict.length > 0) {
+        return {
+          statusCode: 409,
+          success: false,
+          code: 'SEATS_BLOCKED',
+          error: `Seat(s) ${blockedConflict.join(', ')} are currently blocked by the event organizer. Please choose other seats.`,
+          conflictSeats: blockedConflict
+        };
       }
 
       const soldConflict = cleanSeats.filter((s) => session.soldSeats.has(s));

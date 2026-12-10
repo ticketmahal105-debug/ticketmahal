@@ -214,14 +214,14 @@ export function evaluateEventAvailability(event, options = {}) {
         : Number(event.starting_price || event.startingPrice || 120);
 
   // Status determination
-  const isDraft = rawStatus === 'draft' || rawStatus === 'archived';
+  const isDraft = ['draft', 'unpublished', 'private', 'deleted', 'hidden', 'archived'].includes(rawStatus);
   const isCancelled = rawStatus === 'cancelled';
 
   // Expiry determination (QA #22):
   // An event is ended if explicitly marked 'completed'/'expired', OR sales_end_at <= nowMs,
   // OR if non-ongoing-cinema and eventEndDateObj < nowMs.
   const isExplicitlyCompleted = rawStatus === 'completed' || rawStatus === 'expired';
-  const isSalesClosedByCutoff = Boolean(salesEndObj && salesEndObj.getTime() <= nowMs);
+  const isSalesClosedByCutoff = rawStatus === 'sales_closed' || rawStatus === 'closed' || Boolean(salesEndObj && salesEndObj.getTime() <= nowMs);
   const isPastBySchedule = Boolean(
     !isOngoingCinema &&
     eventEndDateObj &&
@@ -268,7 +268,9 @@ export function evaluateEventAvailability(event, options = {}) {
     reasonCode = 'SALES_CLOSED';
     statusBadge = 'SALES CLOSED';
     lifecycleStatus = 'Sales Closed';
-    message = `Ticket sales closed on ${formatGstDateTime(salesEndObj)} GST.`;
+    message = salesEndObj
+      ? `Ticket sales closed on ${formatGstDateTime(salesEndObj)} GST.`
+      : 'Ticket sales are currently closed for this event.';
   } else if (isSalesNotStarted) {
     reasonCode = 'SALES_NOT_STARTED';
     statusBadge = 'COMING SOON';

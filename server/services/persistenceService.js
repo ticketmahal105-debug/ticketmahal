@@ -179,6 +179,10 @@ const store = {
   activities: [],
   carts: [],
   seatHolds: [],
+  staff: [],
+  emailLogs: [],
+  checkIns: [],
+  blockedSeats: {},
   events: buildInitialEvents(),
   venues: [...defaultVenues],
   categories: [...defaultCategories],
@@ -195,6 +199,12 @@ try {
     if (Array.isArray(parsed.activities)) store.activities = parsed.activities;
     if (Array.isArray(parsed.carts)) store.carts = parsed.carts;
     if (Array.isArray(parsed.seatHolds)) store.seatHolds = parsed.seatHolds;
+    if (Array.isArray(parsed.staff)) store.staff = parsed.staff;
+    if (Array.isArray(parsed.emailLogs)) store.emailLogs = parsed.emailLogs;
+    if (Array.isArray(parsed.checkIns)) store.checkIns = parsed.checkIns;
+    if (parsed.blockedSeats && typeof parsed.blockedSeats === 'object' && !Array.isArray(parsed.blockedSeats)) {
+      store.blockedSeats = parsed.blockedSeats;
+    }
     if (Array.isArray(parsed.events) && parsed.events.length > 0) {
       store.events = parsed.events.map((ev) => ({
         vat_inclusive: false,
@@ -635,4 +645,162 @@ export function expireStaleCartsAndHoldsInStore(nowMs = Date.now()) {
   }
   if (mutated) persistToDisk();
   return expiredCarts;
+}
+
+// --- STAFF & RBAC ---
+export function getAllStaffMembersFromStore() {
+  return [...store.staff];
+}
+
+export function getStaffMemberByEmailOrId(email = null, userId = null) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  return store.staff.find(
+    (s) =>
+      (userId && (s.user_id === userId || s.id === userId)) ||
+      (cleanEmail && String(s.email || '').trim().toLowerCase() === cleanEmail)
+  ) || null;
+}
+
+export function upsertStaffMemberToStore(staffData) {
+  if (!staffData || (!staffData.email && !staffData.user_id && !staffData.id)) return null;
+  const cleanEmail = String(staffData.email || '').trim().toLowerCase();
+  const id = staffData.id || `staff-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const nowIso = new Date().toISOString();
+
+  const idx = store.staff.findIndex(
+    (s) =>
+      s.id === id ||
+      (staffData.user_id && s.user_id === staffData.user_id) ||
+      (cleanEmail && String(s.email || '').trim().toLowerCase() === cleanEmail)
+  );
+
+  if (idx !== -1) {
+    store.staff[idx] = {
+      ...store.staff[idx],
+      ...staffData,
+      email: cleanEmail || store.staff[idx].email,
+      updated_at: nowIso,
+    };
+    persistToDisk();
+    return store.staff[idx];
+  }
+
+  const created = {
+    id,
+    ...staffData,
+    email: cleanEmail,
+    status: staffData.is_disabled ? 'disabled' : (staffData.status || 'active'),
+    is_disabled: Boolean(staffData.is_disabled || staffData.status === 'disabled'),
+    assigned_events: Array.isArray(staffData.assigned_events) ? staffData.assigned_events : [],
+    custom_permissions: Array.isArray(staffData.custom_permissions) ? staffData.custom_permissions : [],
+    revoked_permissions: Array.isArray(staffData.revoked_permissions) ? staffData.revoked_permissions : [],
+    created_at: staffData.created_at || nowIso,
+    updated_at: nowIso,
+  };
+  store.staff.unshift(created);
+  persistToDisk();
+  return created;
+}
+
+export function deleteStaffMemberFromStore(idOrEmail) {
+  const clean = String(idOrEmail || '').trim().toLowerCase();
+  const idx = store.staff.findIndex((s) => s.id === idOrEmail || String(s.email || '').toLowerCase() === clean);
+  if (idx !== -1) {
+    const removed = store.staff.splice(idx, 1)[0];
+    persistToDisk();
+    return removed;
+  }
+  return null;
+}
+
+// --- EMAIL DELIVERY AUDIT LOGS ---
+export function getAllEmailLogsFromStore() {
+  return [...store.emailLogs];
+}
+
+export function recordEmailLogToStore(entry) {
+  if (!entry) return null;
+  const record = {
+    id: entry.id || `eml-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    created_at: entry.created_at || new Date().toISOString(),
+    ...entry,
+  };
+  store.emailLogs.unshift(record);
+  if (store.emailLogs.length > 500) store.emailLogs.pop();
+  persistToDisk();
+  return record;
+}
+
+export function updateEmailLogStatusInStore(providerMessageId, nextStatus, { failureReason = null, eventType = null } = {}) {
+  if (!providerMessageId) return null;
+  const nowIso = new Date().toISOString();
+  let updated = null;
+  for (const log of store.emailLogs) {
+    if (log.resend_message_id === providerMessageId || log.provider_message_id === providerMessageId) {
+      log.status = nextStatus;
+      log.updated_at = nowIso;
+      if (eventType) log.last_webhook_event = eventType;
+      if (nextStatus === 'delivered') log.delivered_at = nowIso;
+      if (nextStatus === 'bounced' || nextStatus === 'failed') {
+        log.bounced_at = nowIso;
+        if (failureReason) log.failure_reason = failureReason;
+      }
+      updated = log;
+    }
+  }
+  if (updated) persistToDisk();
+  return updated;
+}
+
+// --- CHECK-IN AUDIT RECORDS ---
+export function getAllCheckInsFromStore() {
+  return [...store.checkIns];
+}
+
+export function recordCheckInToStore(entry) {
+  if (!entry) return null;
+  const record = {
+    id: entry.id || `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    checked_in_at: entry.checked_in_at || new Date().toISOString(),
+    ...entry,
+  };
+  store.checkIns.unshift(record);
+  if (store.checkIns.length > 1000) store.checkIns.pop();
+  persistToDisk();
+  return record;
+}
+
+// --- ADMIN ASSIGNED SEAT BLOCKING ---
+function normalizeBlockedEventKey(eventKey) {
+  return String(eventKey || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^movie-/, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function normalizeBlockedSeatKey(eventKey, sessionId = 'default') {
+  return `${normalizeBlockedEventKey(eventKey)}::${String(sessionId || 'default').toLowerCase().replace(/\s+/g, '')}`;
+}
+
+export function getBlockedSeatsForSession(eventKey, sessionId = 'default') {
+  const key = normalizeBlockedSeatKey(eventKey, sessionId);
+  const exact = store.blockedSeats?.[key];
+  if (Array.isArray(exact)) return [...exact];
+  // Also allow matching any normalized showtime fallback
+  const fallbackKey = `${normalizeBlockedEventKey(eventKey)}::all`;
+  const all = store.blockedSeats?.[fallbackKey];
+  return Array.isArray(all) ? [...all] : [];
+}
+
+export function setBlockedSeatsForSession(eventKey, sessionId = 'default', seats = [], actor = 'Admin') {
+  if (!store.blockedSeats || typeof store.blockedSeats !== 'object') {
+    store.blockedSeats = {};
+  }
+  const key = normalizeBlockedSeatKey(eventKey, sessionId);
+  const cleanSeats = Array.from(new Set((seats || []).map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)));
+  store.blockedSeats[key] = cleanSeats;
+  store.blockedSeats[`${key}__meta`] = { updated_at: new Date().toISOString(), updated_by: actor };
+  persistToDisk();
+  return cleanSeats;
 }

@@ -9,6 +9,7 @@ import { getWishlistAnalyticsAdmin } from '../../services/wishlistService';
 import { exportTicketMahalFullReport } from '../../utils/excelReportGenerator';
 import { formatGstRecent } from '../../utils/dateUtils';
 import StatCard from '../components/StatCard';
+import { adminFetch } from '../../utils/adminApi';
 
 const AdminDashboard = () => {
   const navigate = useNavigate();
@@ -29,7 +30,7 @@ const AdminDashboard = () => {
       try {
         let serverData = null;
         try {
-          const res = await fetch('/api/admin-bookings');
+          const res = await adminFetch('/api/admin-bookings');
           const contentType = res.headers.get('content-type') || '';
           if (res.ok && contentType.includes('application/json')) {
             serverData = await res.json();
@@ -95,7 +96,7 @@ const AdminDashboard = () => {
   const handleExportExcel = async () => {
     setExporting(true);
     try {
-      const { data: allEvents } = await getAdminEvents();
+      const { data: allEvents } = await getAdminEvents({ adminScope: true });
       let allTickets = [];
       try {
         const { data: tData } = await supabase.from('tickets').select('*');

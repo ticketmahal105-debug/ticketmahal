@@ -2,16 +2,118 @@ import * as XLSX from 'xlsx';
 import { formatGstDate, formatGstTime, formatGstDateTime } from './dateUtils.js';
 
 /**
- * Generates and downloads the authoritative Ticket-Mahal-Full-Report.xlsx workbook
- * Contains all 7 required worksheets:
- * 1. Customers
- * 2. Bookings
- * 3. Tickets
- * 4. Events
- * 5. Activity
- * 6. Check-ins
- * 7. Promo Codes
- * Strictly excludes any sensitive authentication tokens, passwords, OTPs, or QR secrets.
+ * Neutralizes spreadsheet/CSV formula injection (=, +, -, @, tab, CR) on customer-supplied text.
+ */
+export function sanitizeSpreadsheetText(value) {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+function sanitizeRowCells(row) {
+  const clean = {};
+  for (const [k, v] of Object.entries(row)) {
+    clean[k] = typeof v === 'string' ? sanitizeSpreadsheetText(v) : v;
+  }
+  return clean;
+}
+
+function buildPolishedSheet(rows, emptyPlaceholder, numericHeaders = new Set()) {
+  const safeRows = (rows.length > 0 ? rows : [emptyPlaceholder]).map(sanitizeRowCells);
+  const ws = XLSX.utils.json_to_sheet(safeRows);
+
+  const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
+  const headers = Object.keys(safeRows[0] || {});
+
+  // Auto column widths & 2-decimal number format for monetary columns
+  ws['!cols'] = headers.map((h) => {
+    let maxLen = h.length;
+    for (const r of safeRows) {
+      const len = String(r[h] ?? '').length;
+      if (len > maxLen) maxLen = len;
+    }
+    return { wch: Math.min(44, Math.max(12, maxLen + 3)) };
+  });
+
+  // Frozen header row & AutoFilter
+  ws['!views'] = [{ state: 'frozen', ySplit: 1 }];
+  ws['!autofilter'] = { ref: ws['!ref'] || 'A1' };
+
+  if (rows.length > 0) {
+    for (let C = range.s.c; C <= range.e.c; ++C) {
+      const headerText = headers[C];
+      if (!numericHeaders.has(headerText)) continue;
+      for (let R = 1; R <= range.e.r; ++R) {
+        const addr = XLSX.utils.encode_cell({ r: R, c: C });
+        if (ws[addr] && typeof ws[addr].v === 'number') {
+          ws[addr].t = 'n';
+          ws[addr].z = '0.00';
+        }
+      }
+    }
+  }
+
+  return ws;
+}
+
+const round2 = (val) => {
+  if (val === undefined || val === null || Number.isNaN(Number(val))) return null;
+  return Number(Number(val).toFixed(2));
+};
+
+function isDemoRecord(b) {
+  return Boolean(b?.payment_status === 'demo_paid' || b?.payment_provider === 'demo' || b?.payment_mode === 'demo');
+}
+
+function mapBookingToRow(b) {
+  const total = round2(b.total_amount ?? b.total_price ?? 0);
+  const hasStoredSubtotal = b.subtotal !== undefined && b.subtotal !== null;
+  const subtotal = hasStoredSubtotal ? round2(b.subtotal) : total;
+  const discount = round2(b.discount_amount ?? 0);
+  const serviceFee = round2(b.service_fee ?? 0);
+  const hasStoredVat = b.vat !== undefined && b.vat !== null;
+  const vat = hasStoredVat ? round2(b.vat) : 'Historical (Not Recorded)';
+  const taxable =
+    b.taxable_amount !== undefined && b.taxable_amount !== null
+      ? round2(b.taxable_amount)
+      : (hasStoredSubtotal ? round2(Math.max(0, subtotal - discount + serviceFee)) : subtotal);
+  const vatRatePct = hasStoredVat ? `${Math.round(Number(b.vat_rate ?? 0.05) * 100)}%` : '—';
+  const purchaseTimestamp = b.purchased_at || b.confirmed_at || b.created_at || Date.now();
+
+  return {
+    'Booking Reference': b.booking_number,
+    'Customer Name': b.customer_name || `${b.profiles?.first_name || ''} ${b.profiles?.last_name || ''}`.trim() || 'Valued Guest',
+    'Email': b.customer_email || b.profiles?.email || '—',
+    'Mobile': b.customer_phone || b.profiles?.phone || '—',
+    'Event': b.events?.event_name || b.events?.title || b.event_name || 'Ticket Mahal Event',
+    'Event Date': b.events?.event_date || '—',
+    'Ticket Category': b.ticket_category || b.ticket_type || 'Standard',
+    'Seats': Array.isArray(b.seats) ? b.seats.join(', ') : (b.seats || 'General Admission'),
+    'Quantity': Number(b.quantity || b.ticket_quantity || 1),
+    'Ticket Subtotal': subtotal,
+    'Promo Code': b.promo_code || '—',
+    'Discount Amount': discount,
+    'Service Fee': serviceFee,
+    'Taxable Amount': taxable,
+    'VAT Rate': vatRatePct,
+    'VAT Amount': vat,
+    'Final Total': total,
+    'Currency': b.currency || 'AED',
+    'Payment Mode': isDemoRecord(b) ? 'demo' : (b.payment_mode || b.payment_provider || 'live'),
+    'Payment Status': b.payment_status || 'demo_paid',
+    'Booking Status': b.booking_status || 'confirmed',
+    'Refund Status': b.refund_status || 'not_requested',
+    'Purchase Date': formatGstDate(purchaseTimestamp),
+    'Purchase Time': `${formatGstTime(purchaseTimestamp)} GST`,
+  };
+}
+
+/**
+ * Generates and downloads the authoritative Ticket-Mahal-Full-Report.xlsx workbook.
+ * Strictly excludes passwords, authentication tokens, OTPs, and private QR secrets.
  */
 export function exportTicketMahalFullReport({
   bookings = [],
@@ -20,150 +122,266 @@ export function exportTicketMahalFullReport({
   events = [],
   activities = [],
   promoCodes = [],
-  wishlistAnalytics = []
+  checkIns = [],
+  wishlistAnalytics = [],
+  filename = 'Ticket-Mahal-Full-Report.xlsx',
 }) {
   const wb = XLSX.utils.book_new();
-
-  // 1. CUSTOMERS WORKSHEET
-  const customersData = (customers || []).map((c, idx) => ({
-    'Customer ID': c.id || `CUST-TM-0${idx + 1}`,
-    'First Name': c.first_name || (c.name ? c.name.split(' ')[0] : 'Valued'),
-    'Email': c.email || '—',
-    'Mobile': c.phone || '—',
-    'Signup Method': c.signup_method || c.app_metadata?.provider || 'Email / Quick Order',
-    'Registration Date': c.created_at ? formatGstDate(c.created_at) : '—',
-    'Bookings Count': c.bookings_count || (c.bookings ? c.bookings.length : 1),
-    'Tickets Count': c.tickets_count || (c.tickets ? c.tickets.length : 1)
-  }));
-  const wsCustomers = XLSX.utils.json_to_sheet(customersData.length > 0 ? customersData : [
-    { 'Customer ID': 'No customer records yet' }
+  const monetaryCols = new Set([
+    'Ticket Subtotal', 'Discount Amount', 'Service Fee', 'Taxable Amount',
+    'VAT Amount', 'Final Total', 'Total Paid (AED)', 'Refund Amount (AED)',
+    'Verified Amount (AED)', 'Discounts (AED)', 'Service Fees (AED)', 'VAT (AED)',
   ]);
-  XLSX.utils.book_append_sheet(wb, wsCustomers, 'Customers');
 
-  // 2. BOOKINGS WORKSHEET (Authoritative two-decimal numbers & historical integrity)
-  const round2 = (val) => {
-    if (val === undefined || val === null || Number.isNaN(Number(val))) return null;
-    return Number(Number(val).toFixed(2));
-  };
-
-  const bookingsData = (bookings || []).map((b) => {
-    const total = round2(b.total_amount ?? b.total_price ?? 0);
-    const hasStoredSubtotal = b.subtotal !== undefined && b.subtotal !== null;
-    const subtotal = hasStoredSubtotal ? round2(b.subtotal) : total;
-    const discount = round2(b.discount_amount ?? 0);
-    const serviceFee = round2(b.service_fee ?? 0);
-    const hasStoredVat = b.vat !== undefined && b.vat !== null;
-    const vat = hasStoredVat ? round2(b.vat) : 'Historical (Not Recorded)';
-    const taxable =
-      b.taxable_amount !== undefined && b.taxable_amount !== null
-        ? round2(b.taxable_amount)
-        : (hasStoredSubtotal ? round2(Math.max(0, subtotal - discount + serviceFee)) : subtotal);
-    const vatRatePct = hasStoredVat ? `${Math.round(Number(b.vat_rate ?? 0.05) * 100)}%` : '—';
-    const purchaseTimestamp = b.purchased_at || b.confirmed_at || b.created_at || Date.now();
-
-    return {
-      'Booking Reference': b.booking_number,
-      'Customer Name': b.customer_name || `${b.profiles?.first_name || ''} ${b.profiles?.last_name || ''}`.trim() || 'Valued Guest',
-      'Email': b.customer_email || b.profiles?.email || '—',
-      'Mobile': b.customer_phone || b.profiles?.phone || '—',
-      'Event': b.events?.event_name || b.events?.title || 'Ticket Mahal Event',
-      'Ticket Category': b.ticket_category || b.ticket_type || 'Standard',
-      'Seats': b.seats || 'General Admission',
-      'Quantity': Number(b.quantity || b.ticket_quantity || 1),
-      'Ticket Subtotal': subtotal,
-      'Promo Code': b.promo_code || '—',
-      'Discount Amount': discount,
-      'Service Fee': serviceFee,
-      'Taxable Amount': taxable,
-      'VAT Rate': vatRatePct,
-      'VAT Amount': vat,
-      'Final Total': total,
-      'Currency': b.currency || 'AED',
-      'Payment Mode': b.payment_mode || b.payment_provider || 'demo',
-      'Payment Status': b.payment_status || 'demo_paid',
-      'Purchase Date': formatGstDate(purchaseTimestamp),
-      'Purchase Time': `${formatGstTime(purchaseTimestamp)} GST`
-    };
+  // Deduplicate bookings & tickets cleanly by ID/number
+  const uniqueBookingsMap = new Map();
+  (bookings || []).forEach((b) => {
+    const k = b?.booking_number || b?.id;
+    if (k) uniqueBookingsMap.set(k, b);
   });
-  const wsBookings = XLSX.utils.json_to_sheet(bookingsData.length > 0 ? bookingsData : [
-    { 'Booking Reference': 'No bookings found' }
-  ]);
-  XLSX.utils.book_append_sheet(wb, wsBookings, 'Bookings');
+  const dedupBookings = Array.from(uniqueBookingsMap.values());
 
-  // 3. TICKETS WORKSHEET
-  const ticketsData = (tickets || []).map(t => ({
+  const uniqueTicketsMap = new Map();
+  (tickets || []).forEach((t) => {
+    const k = t?.ticket_number || t?.id;
+    if (k) uniqueTicketsMap.set(k, t);
+  });
+  const dedupTickets = Array.from(uniqueTicketsMap.values());
+
+  // 1. BOOKINGS WORKSHEET
+  const bookingsData = dedupBookings.map(mapBookingToRow);
+  XLSX.utils.book_append_sheet(
+    wb,
+    buildPolishedSheet(bookingsData, { 'Booking Reference': 'No bookings found' }, monetaryCols),
+    'Bookings'
+  );
+
+  // 2. TICKETS WORKSHEET (Never exports qr_token or qr_token_hash)
+  const ticketsData = dedupTickets.map((t) => ({
     'Ticket ID': t.ticket_number || t.id,
     'Booking Reference': t.booking_reference || t.booking_id,
     'Customer': t.customer_name || t.bookings?.customer_name || `${t.profiles?.first_name || ''} ${t.profiles?.last_name || ''}`.trim() || 'Valued Guest',
     'Event': t.events?.event_name || t.events?.title || 'Ticket Mahal Event',
     'Category': t.ticket_type || 'Standard',
     'Section': t.section || 'Main Auditorium',
-    'Row': t.row || (t.seat ? t.seat.charAt(0) : '—'),
+    'Row': t.row || (t.seat ? String(t.seat).charAt(0) : '—'),
     'Seat': t.seat || 'General Admission',
     'Status': t.status || 'valid',
     'Issued At': formatGstDateTime(t.created_at || Date.now()),
     'Purchased At': formatGstDateTime(t.purchased_at || t.bookings?.purchased_at || t.bookings?.confirmed_at || t.bookings?.created_at || t.created_at),
-    'Checked In At': (t.checked_in_at || t.used_at) ? formatGstDateTime(t.checked_in_at || t.used_at) : 'Not Checked In'
+    'Checked In At': (t.checked_in_at || t.used_at) ? formatGstDateTime(t.checked_in_at || t.used_at) : 'Not Checked In',
   }));
-  const wsTickets = XLSX.utils.json_to_sheet(ticketsData.length > 0 ? ticketsData : [
-    { 'Ticket ID': 'No tickets found' }
-  ]);
-  XLSX.utils.book_append_sheet(wb, wsTickets, 'Tickets');
+  XLSX.utils.book_append_sheet(
+    wb,
+    buildPolishedSheet(ticketsData, { 'Ticket ID': 'No tickets found' }, monetaryCols),
+    'Tickets'
+  );
+
+  // 3. CUSTOMERS WORKSHEET
+  const customerList = customers && customers.length > 0
+    ? customers
+    : Array.from(
+        dedupBookings.reduce((acc, b) => {
+          const email = (b.customer_email || b.profiles?.email || '').toLowerCase();
+          if (!email) return acc;
+          const prev = acc.get(email) || {
+            name: b.customer_name || `${b.profiles?.first_name || ''} ${b.profiles?.last_name || ''}`.trim() || 'Guest',
+            email,
+            phone: b.customer_phone || b.profiles?.phone || '—',
+            signup_method: b.user_id ? 'Registered' : 'Quick Order / Guest',
+            created_at: b.created_at,
+            bookings_count: 0,
+            tickets_count: 0,
+            total_paid: 0,
+          };
+          prev.bookings_count += 1;
+          prev.tickets_count += Number(b.quantity || b.ticket_quantity || 1);
+          if (b.booking_status !== 'cancelled') prev.total_paid += Number(b.total_amount || 0);
+          acc.set(email, prev);
+          return acc;
+        }, new Map()).values()
+      );
+  const customersData = customerList.map((c, idx) => ({
+    'Customer ID': c.id || `CUST-${idx + 1}`,
+    'Name': c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Valued Guest',
+    'Email': c.email || '—',
+    'Mobile': c.phone || '—',
+    'Signup Method': c.signup_method || c.account_type || 'Email / Guest',
+    'Registration Date': c.created_at || c.joined_date ? formatGstDateTime(c.created_at || c.joined_date) : '—',
+    'Bookings Count': c.bookings_count ?? 1,
+    'Tickets Count': c.tickets_count ?? 1,
+    'Total Paid (AED)': round2(c.total_paid ?? c.total_spend ?? 0),
+  }));
+  XLSX.utils.book_append_sheet(
+    wb,
+    buildPolishedSheet(customersData, { 'Customer ID': 'No customer records' }, monetaryCols),
+    'Customers'
+  );
 
   // 4. EVENTS WORKSHEET
-  const eventsData = (events || []).map(e => {
-    const totalCapacity = e.ticket_types?.reduce((acc, t) => acc + (t.capacity || 0), 0) || 500;
-    const totalSold = e.ticket_types?.reduce((acc, t) => acc + (t.sold_quantity || 0), 0) || 0;
-    const remaining = Math.max(0, totalCapacity - totalSold);
-
+  const eventsData = (events || []).map((e) => {
+    const inv = e.inventory_summary || {};
+    const totalCapacity = inv.totalCapacity ?? (e.ticket_types?.reduce((acc, t) => acc + (Number(t.capacity) || 0), 0) || 0);
+    const totalSold = inv.totalConfirmedSold ?? (e.ticket_types?.reduce((acc, t) => acc + (Number(t.sold_quantity) || 0), 0) || 0);
+    const remaining = inv.totalRemaining ?? Math.max(0, totalCapacity - totalSold);
     return {
       'Event': e.event_name || e.title,
-      'Category': e.category || 'Movies',
-      'Date': e.event_date || e.releaseDate,
-      'Time': e.start_time || '07:30 PM',
-      'Venue': e.venue_name || e.venue || 'Ticket Mahal Main Stage',
-      'Capacity': totalCapacity,
-      'Tickets Sold': totalSold,
-      'Remaining': remaining,
-      'Status': e.status || 'published'
+      'Category': e.category || 'Events',
+      'Venue': e.venue_name || e.venue || '—',
+      'City': e.city || 'Dubai',
+      'Event Date': formatGstDate(e.event_date || e.releaseDate),
+      'Showtime': `${formatGstTime(e.start_time || '07:30 PM')} GST`,
+      'Total Capacity': totalCapacity,
+      'Confirmed Live': inv.totalConfirmedLive ?? 0,
+      'Confirmed Demo': inv.totalConfirmedDemo ?? 0,
+      'Admin Blocked': inv.totalAdminBlocked ?? 0,
+      'Active Holds': inv.totalActiveHeld ?? 0,
+      'Remaining Available': remaining,
+      'Checked-In': inv.totalCheckedIn ?? 0,
+      'Status': e.computed_status || e.status || 'published',
     };
   });
-  const wsEvents = XLSX.utils.json_to_sheet(eventsData.length > 0 ? eventsData : [
-    { 'Event': 'No events found' }
-  ]);
-  XLSX.utils.book_append_sheet(wb, wsEvents, 'Events');
+  XLSX.utils.book_append_sheet(
+    wb,
+    buildPolishedSheet(eventsData, { 'Event': 'No events configured' }, monetaryCols),
+    'Events'
+  );
 
-  // 5. ACTIVITY WORKSHEET
-  const activityData = (activities || []).map(a => ({
+  // 5. REVENUE WORKSHEET (Strict separation of Verified Live Collections vs Demo Volume + VAT Liability)
+  const liveBookings = dedupBookings.filter((b) => !isDemoRecord(b) && b.booking_status !== 'cancelled');
+  const demoBookings = dedupBookings.filter((b) => isDemoRecord(b));
+  const sumStats = (list) => list.reduce(
+    (acc, b) => {
+      const sub = Number(b.subtotal ?? b.total_amount ?? 0);
+      const disc = Number(b.discount_amount ?? 0);
+      const fee = Number(b.service_fee ?? 0);
+      const vat = b.vat !== undefined && b.vat !== null ? Number(b.vat) : 0;
+      const tot = Number(b.total_amount ?? 0);
+      const ref = b.refund_status === 'refunded' ? Number(b.refund_amount ?? tot) : 0;
+      acc.subtotal += sub;
+      acc.discount += disc;
+      acc.fee += fee;
+      acc.vat += vat;
+      acc.total += tot;
+      acc.refund += ref;
+      return acc;
+    },
+    { subtotal: 0, discount: 0, fee: 0, vat: 0, total: 0, refund: 0 }
+  );
+  const liveSum = sumStats(liveBookings);
+  const demoSum = sumStats(demoBookings);
+  const revenueData = [
+    {
+      'Ledger Type': 'VERIFIED LIVE COLLECTIONS (N-Genius)',
+      'Order Count': liveBookings.length,
+      'Ticket Subtotal': round2(liveSum.subtotal),
+      'Discounts (AED)': round2(liveSum.discount),
+      'Service Fees (AED)': round2(liveSum.fee),
+      'VAT (AED)': round2(liveSum.vat),
+      'Verified Amount (AED)': round2(liveSum.total),
+      'Refund Amount (AED)': round2(liveSum.refund),
+      'Final Total': round2(Math.max(0, liveSum.total - liveSum.refund)),
+      'Notes': liveBookings.length === 0 ? 'N-Genius gateway is ON HOLD; zero live collections' : 'Verified live payments',
+    },
+    {
+      'Ledger Type': 'DEMO CHECKOUT VOLUME (Non-Financial)',
+      'Order Count': demoBookings.length,
+      'Ticket Subtotal': round2(demoSum.subtotal),
+      'Discounts (AED)': round2(demoSum.discount),
+      'Service Fees (AED)': round2(demoSum.fee),
+      'VAT (AED)': round2(demoSum.vat),
+      'Verified Amount (AED)': round2(demoSum.total),
+      'Refund Amount (AED)': round2(demoBookings.filter((b) => b.refund_status === 'demo_refunded').reduce((s, b) => s + Number(b.refund_amount ?? b.total_amount ?? 0), 0)),
+      'Final Total': round2(demoSum.total),
+      'Notes': 'Excluded from verified bank collections & accounting revenue',
+    },
+  ];
+  XLSX.utils.book_append_sheet(
+    wb,
+    buildPolishedSheet(revenueData, { 'Ledger Type': 'No transactions' }, monetaryCols),
+    'Revenue'
+  );
+
+  // 6. DEMO TRANSACTIONS WORKSHEET
+  const demoData = demoBookings.map(mapBookingToRow);
+  XLSX.utils.book_append_sheet(
+    wb,
+    buildPolishedSheet(demoData, { 'Booking Reference': 'No demo transactions found' }, monetaryCols),
+    'Demo Transactions'
+  );
+
+  // 7. CHECK-INS WORKSHEET
+  const checkinsSource = checkIns && checkIns.length > 0
+    ? checkIns.map((c) => ({
+        'Ticket ID': c.ticket_number,
+        'Booking Reference': c.booking_reference || '—',
+        'Event': c.event_name || c.event_id || 'Ticket Mahal Event',
+        'Session': c.session_id || '—',
+        'Category': c.category || 'Standard',
+        'Seat': c.seat || 'General Admission',
+        'Mode': String(c.mode || 'live').toUpperCase(),
+        'Gate / Scanner': c.gate || 'Main Entrance',
+        'Staff': c.staff_email || 'Staff',
+        'Check-In Result': c.result || 'APPROVED',
+        'Timestamp': formatGstDateTime(c.checked_in_at || Date.now()),
+      }))
+    : dedupTickets.map((t) => ({
+        'Ticket ID': t.ticket_number || t.id,
+        'Booking Reference': t.booking_reference || t.booking_id,
+        'Customer': t.customer_name || t.bookings?.customer_name || 'Valued Guest',
+        'Event': t.events?.event_name || 'Ticket Mahal Event',
+        'Seat': t.seat || 'General Admission',
+        'Check-In Status': (t.status === 'checked_in' || t.status === 'used') ? 'CHECKED IN' : 'VALID / PENDING',
+        'Check-In Time': (t.checked_in_at || t.used_at) ? formatGstDateTime(t.checked_in_at || t.used_at) : '—',
+      }));
+  XLSX.utils.book_append_sheet(
+    wb,
+    buildPolishedSheet(checkinsSource, { 'Ticket ID': 'No check-in records' }, monetaryCols),
+    'Check-ins'
+  );
+
+  // 8. CANCELLATIONS & REFUNDS WORKSHEET
+  const cancelledOrRefunded = dedupBookings
+    .filter((b) => b.booking_status === 'cancelled' || b.booking_status === 'refunded' || (b.refund_status && b.refund_status !== 'not_requested'))
+    .map((b) => ({
+      'Booking Reference': b.booking_number,
+      'Customer': b.customer_name || b.profiles?.email || 'Guest',
+      'Event': b.events?.event_name || 'Ticket Mahal Event',
+      'Payment Mode': isDemoRecord(b) ? 'DEMO' : 'LIVE',
+      'Final Total': round2(b.total_amount ?? 0),
+      'Booking Status': b.booking_status,
+      'Refund Status': b.refund_status || 'not_requested',
+      'Refund Amount (AED)': round2(b.refund_amount ?? 0),
+      'Inventory Released': b.inventory_released === false ? 'No' : 'Yes',
+      'Cancelled By': b.cancelled_by || '—',
+      'Cancelled At': b.cancelled_at ? formatGstDateTime(b.cancelled_at) : '—',
+      'Reason': b.cancellation_reason || b.refund_notes || '—',
+    }));
+  XLSX.utils.book_append_sheet(
+    wb,
+    buildPolishedSheet(cancelledOrRefunded, { 'Booking Reference': 'No cancellations or refunds recorded' }, monetaryCols),
+    'Cancellations & Refunds'
+  );
+
+  // 9. ACTIVITY LOGS WORKSHEET
+  const activityData = (activities || []).map((a) => ({
     'Timestamp': formatGstDateTime(a.timestamp || a.created_at || Date.now()),
-    'Customer': a.customer || a.customer_name || 'Guest User',
+    'Actor / Customer': a.customer || a.customer_name || 'System',
+    'Email': a.email || '—',
     'Action': a.action,
     'Event': a.event || a.event_name || '—',
     'Booking Reference': a.bookingReference || a.booking_reference || '—',
-    'Status': a.status || 'success'
+    'Status': a.status || 'success',
+    'Details': a.details || '—',
   }));
-  const wsActivity = XLSX.utils.json_to_sheet(activityData.length > 0 ? activityData : [
-    { 'Timestamp': 'No activity logged yet' }
-  ]);
-  XLSX.utils.book_append_sheet(wb, wsActivity, 'Activity');
+  XLSX.utils.book_append_sheet(
+    wb,
+    buildPolishedSheet(activityData, { 'Timestamp': 'No activity logged yet' }, monetaryCols),
+    'Activity Logs'
+  );
 
-  // 6. CHECK-INS WORKSHEET
-  const checkinsData = (tickets || []).map(t => ({
-    'Ticket ID': t.ticket_number || t.id,
-    'Booking Reference': t.booking_reference || t.booking_id,
-    'Customer': t.customer_name || t.bookings?.customer_name || `${t.profiles?.first_name || ''} ${t.profiles?.last_name || ''}`.trim() || 'Valued Guest',
-    'Event': t.events?.event_name || t.events?.title || 'Ticket Mahal Event',
-    'Seat': t.seat || 'General Admission',
-    'Check-In Status': (t.status === 'checked_in' || t.status === 'used') ? 'CHECKED IN' : 'VALID / PENDING',
-    'Check-In Time': (t.checked_in_at || t.used_at) ? formatGstDateTime(t.checked_in_at || t.used_at) : '—'
-  }));
-  const wsCheckins = XLSX.utils.json_to_sheet(checkinsData.length > 0 ? checkinsData : [
-    { 'Ticket ID': 'No check-in records' }
-  ]);
-  XLSX.utils.book_append_sheet(wb, wsCheckins, 'Check-ins');
-
-  // 7. PROMO CODES WORKSHEET
-  const promoData = (promoCodes || []).map(p => ({
+  // 10. PROMO CODES WORKSHEET
+  const promoData = (promoCodes || []).map((p) => ({
     'Code': p.code,
     'Discount Type': p.discount_type === 'percentage' ? 'Percentage (%)' : 'Fixed (AED)',
     'Value': Number(p.discount_value || 0).toFixed(2),
@@ -173,26 +391,68 @@ export function exportTicketMahalFullReport({
     'Live Uses': p.live_uses_count ?? p.uses_count ?? 0,
     'Demo Uses': p.demo_uses_count ?? 0,
     'Total Discount Applied (AED)': Number(p.total_discount_aed || 0).toFixed(2),
-    'Status': p.status || 'active'
+    'Status': p.status || 'active',
   }));
-  const wsPromo = XLSX.utils.json_to_sheet(promoData.length > 0 ? promoData : [
-    { 'Code': 'No promo codes configured' }
-  ]);
-  XLSX.utils.book_append_sheet(wb, wsPromo, 'Promo Codes');
+  XLSX.utils.book_append_sheet(
+    wb,
+    buildPolishedSheet(promoData, { 'Code': 'No promo codes configured' }, monetaryCols),
+    'Promo Codes'
+  );
 
-  // 8. WISHLIST ANALYTICS WORKSHEET (Requirement 14: Aggregate wishlist saves per event)
+  // 11. WISHLIST ANALYTICS WORKSHEET
   if (wishlistAnalytics && wishlistAnalytics.length > 0) {
     const wishlistData = wishlistAnalytics.map((w, idx) => ({
       'Popularity Rank': idx + 1,
       'Event ID': w.eventId,
       'Event Name': w.eventName,
       'Category': w.category,
-      'Total Wishlist Saves': w.totalSaves
+      'Total Wishlist Saves': w.totalSaves,
     }));
-    const wsWishlist = XLSX.utils.json_to_sheet(wishlistData);
-    XLSX.utils.book_append_sheet(wb, wsWishlist, 'Wishlist Analytics');
+    XLSX.utils.book_append_sheet(
+      wb,
+      buildPolishedSheet(wishlistData, { 'Popularity Rank': 'None' }, monetaryCols),
+      'Wishlist Analytics'
+    );
   }
 
-  // Write file to download
-  XLSX.writeFile(wb, 'Ticket-Mahal-Full-Report.xlsx');
+  XLSX.writeFile(wb, filename);
+}
+
+/**
+ * Exports filtered bookings cleanly to a formula-injection-safe, UTF-8 BOM CSV file.
+ */
+export function buildBookingsCsvString(bookings = []) {
+  const rows = (bookings || []).map(mapBookingToRow);
+  const headers = rows.length > 0
+    ? Object.keys(rows[0])
+    : ['Booking Reference', 'Customer Name', 'Email', 'Event', 'Final Total', 'Booking Status'];
+
+  const escapeCsvCell = (val) => {
+    const safe = typeof val === 'string' ? sanitizeSpreadsheetText(val) : (val ?? '');
+    const str = String(safe);
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const lines = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((r) => headers.map((h) => escapeCsvCell(typeof r[h] === 'number' ? r[h].toFixed(2) : r[h])).join(',')),
+  ];
+  return `\uFEFF${lines.join('\r\n')}`;
+}
+
+export function exportBookingsToCsv(bookings = [], filename = 'Ticket-Mahal-Bookings.csv') {
+  if (typeof window === 'undefined') return;
+  const csv = buildBookingsCsvString(bookings);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

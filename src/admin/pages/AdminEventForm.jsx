@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Save, ArrowLeft, Plus, Trash2, Upload, AlertCircle } from 'lucide-react';
+import { Save, ArrowLeft, Plus, Trash2, Upload, AlertCircle, CheckCircle2, Eye, Send } from 'lucide-react';
 import {
   createEvent,
   updateEvent,
@@ -10,6 +10,8 @@ import {
   getCategories
 } from '../../services/eventsService';
 import { supabase } from '../../lib/supabase';
+import { adminFetch } from '../../utils/adminApi';
+import { PRODUCTION_ORIGIN } from '../../utils/shareUtils';
 
 const AdminEventForm = () => {
   const { id } = useParams();
@@ -42,6 +44,12 @@ const AdminEventForm = () => {
     age_restriction: '',
     entry_instructions: '',
     terms_and_conditions: '',
+    cancellation_policy: '',
+    refund_policy: '',
+    organizer: '',
+    seo_title: '',
+    seo_description: '',
+    backdrop_image: '',
     vat_inclusive: false,
     service_fee: 0,
     service_fee_type: 'fixed_per_booking',
@@ -59,6 +67,9 @@ const AdminEventForm = () => {
 
   const [deletedTicketIds, setDeletedTicketIds] = useState([]);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [successMsg, setSuccessMsg] = useState(null);
+  const [scheduleAlert, setScheduleAlert] = useState(null);
+  const [sendingScheduleEmails, setSendingScheduleEmails] = useState(false);
 
   useEffect(() => {
     Promise.all([getVenues(), getCategories()]).then(([{ data: vData }, { data: cData }]) => {
@@ -73,7 +84,7 @@ const AdminEventForm = () => {
 
   const fetchEventData = async () => {
     setFetching(true);
-    const { data, error } = await getAdminEventById(id);
+    const { data, error } = await getAdminEventById(id, { adminScope: true });
     if (error) {
       setError("Failed to load event data.");
     } else if (data) {
@@ -97,6 +108,12 @@ const AdminEventForm = () => {
         age_restriction: data.age_restriction || '',
         entry_instructions: data.entry_instructions || '',
         terms_and_conditions: data.terms_and_conditions || '',
+        cancellation_policy: data.cancellation_policy || '',
+        refund_policy: data.refund_policy || '',
+        organizer: data.organizer || '',
+        seo_title: data.seo_title || '',
+        seo_description: data.seo_description || '',
+        backdrop_image: data.backdrop_image || '',
         vat_inclusive: Boolean(data.vat_inclusive),
         service_fee: Number(data.service_fee || 0),
         service_fee_type: data.service_fee_type || 'fixed_per_booking',
@@ -150,8 +167,18 @@ const AdminEventForm = () => {
   }, [eventData.event_name, isEdit]);
 
   const handleImageUpload = async (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (!file) return;
+
+    const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+    if (!allowedTypes.has(file.type)) {
+      setError('Invalid image format. Please upload a JPG, PNG, WebP, or GIF image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Poster image exceeds 5 MB limit. Please upload a compressed image.');
+      return;
+    }
 
     setUploadingImage(true);
     setError(null);
@@ -167,7 +194,7 @@ const AdminEventForm = () => {
       setEventData((prev) => ({ ...prev, event_image: publicUrl }));
     } catch (err) {
       console.error('Error uploading image:', err.message);
-      setError("Image upload failed. Ensure bucket 'events' exists in your storage.");
+      setError("Image upload failed. Ensure bucket 'events' exists and you have authorized upload access.");
     } finally {
       setUploadingImage(false);
     }
@@ -191,12 +218,46 @@ const AdminEventForm = () => {
     setTicketTypes((prev) => prev.map((t, idx) => (idx === index ? { ...t, [field]: value } : t)));
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const saveWithStatus = async (overrideStatus = null) => {
     setLoading(true);
     setError(null);
+    setSuccessMsg(null);
+    setScheduleAlert(null);
 
     try {
+      const effectiveStatus = overrideStatus || eventData.status || 'draft';
+
+      if (!String(eventData.event_name || '').trim()) {
+        throw new Error('Event title is required.');
+      }
+      for (const tc of ticketTypes) {
+        if (!String(tc.name || '').trim()) {
+          throw new Error('Every ticket category must have a category name.');
+        }
+        if (Number(tc.price) < 0 || Number.isNaN(Number(tc.price))) {
+          throw new Error(`Invalid price for "${tc.name}". Ticket prices cannot be negative.`);
+        }
+        if (Number(tc.capacity) < 0 || Number.isNaN(Number(tc.capacity))) {
+          throw new Error(`Invalid capacity for "${tc.name}".`);
+        }
+      }
+      if (eventData.sales_start_at && eventData.sales_end_at) {
+        if (new Date(eventData.sales_end_at) <= new Date(eventData.sales_start_at)) {
+          throw new Error('Ticket sales closing time must be after sales opening time.');
+        }
+      }
+      if (effectiveStatus === 'published') {
+        if (!String(eventData.venue_name || '').trim()) {
+          throw new Error('Please select or enter a verified venue before publishing.');
+        }
+        if (!String(eventData.event_date || '').trim() && eventData.schedule_type !== 'ongoing_cinema') {
+          throw new Error('Please specify a valid event date before publishing.');
+        }
+        if (!String(eventData.event_image || '').trim()) {
+          throw new Error('Please upload or provide an event poster image before publishing.');
+        }
+      }
+
       if (isEdit && deletedTicketIds.length > 0) {
         await Promise.all(deletedTicketIds.map((tId) => deleteTicketType(tId)));
       }
@@ -208,8 +269,11 @@ const AdminEventForm = () => {
 
       const payload = {
         ...eventData,
+        status: effectiveStatus,
         starting_price: minStartingPrice,
         service_fee: Number(eventData.service_fee) || 0,
+        seo_title: eventData.seo_title || `${eventData.event_name} – Tickets & Details | Ticket Mahal`,
+        seo_description: eventData.seo_description || eventData.short_description || eventData.description?.slice(0, 160) || '',
       };
 
       const result = isEdit
@@ -217,12 +281,53 @@ const AdminEventForm = () => {
         : await createEvent(payload, ticketTypes);
 
       if (result.error) throw result.error;
-      navigate('/admin/events');
+      setEventData((prev) => ({ ...prev, status: effectiveStatus }));
+      setSuccessMsg(`Event "${result.data?.event_name || eventData.event_name}" saved (${effectiveStatus}) cleanly.`);
+
+      if (result.meta?.scheduleChanged && result.meta?.affectedBookingsCount > 0) {
+        setScheduleAlert({
+          count: result.meta.affectedBookingsCount,
+          event: result.data,
+          sampleBookings: result.meta.affectedBookings || [],
+        });
+      } else {
+        setTimeout(() => navigate('/admin/events'), 650);
+      }
     } catch (err) {
       console.error('Error saving event:', err);
       setError(err.message || 'An error occurred while saving the event.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await saveWithStatus(null);
+  };
+
+  const handleNotifyScheduleChange = async () => {
+    if (!scheduleAlert?.event) return;
+    setSendingScheduleEmails(true);
+    try {
+      const res = await adminFetch('/api/admin-bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'notify_schedule_change',
+          event: scheduleAlert.event,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to dispatch notifications.');
+      }
+      setSuccessMsg(`Schedule change emails dispatched to ${json.sentCount}/${json.totalAffected} affected booking(s).`);
+      setScheduleAlert(null);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSendingScheduleEmails(false);
     }
   };
 
@@ -255,6 +360,43 @@ const AdminEventForm = () => {
         <div className="flex gap-3 bg-red-50 border border-red-200 text-red-700 p-4 rounded-2xl text-sm items-start">
           <AlertCircle size={18} className="shrink-0 mt-0.5" />
           <span>{error}</span>
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="flex gap-3 bg-emerald-50 border border-emerald-200 text-emerald-800 p-4 rounded-2xl text-sm items-start">
+          <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      {scheduleAlert && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-900 p-5 rounded-2xl text-sm space-y-3">
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div>
+              <h4 className="font-bold">Schedule / Venue Change Affects {scheduleAlert.count} Active Booking(s)</h4>
+              <p className="text-xs text-amber-800 mt-1">
+                Historical ticket prices and payment records remain intact. Notify affected customers cleanly before leaving this page.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={sendingScheduleEmails}
+                onClick={handleNotifyScheduleChange}
+                className="px-4 py-2 bg-ticket-burgundy text-white text-xs font-bold rounded-xl flex items-center gap-1.5 hover:bg-[#601822]"
+              >
+                <Send size={14} /> {sendingScheduleEmails ? 'Sending...' : 'Notify Affected Customers'}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/admin/events')}
+                className="px-4 py-2 border border-amber-400 text-xs font-bold rounded-xl"
+              >
+                Return to Events
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -710,13 +852,54 @@ const AdminEventForm = () => {
                 onChange={handleInputChange}
                 className="px-4 py-3 bg-ticket-ivory border border-ticket-beige/60 rounded-2xl text-sm outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
               >
-                <option value="draft">Draft</option>
+                <option value="draft">Draft (Hidden from Public)</option>
                 <option value="published">Published (Sales Open)</option>
+                <option value="unpublished">Unpublished (Hidden)</option>
+                <option value="sales_closed">Sales Closed</option>
                 <option value="sold_out">Sold Out</option>
                 <option value="cancelled">Cancelled</option>
                 <option value="completed">Completed</option>
                 <option value="archived">Archived</option>
               </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-semibold text-ticket-charcoal/60 uppercase">Organizer Name</label>
+              <input
+                type="text"
+                name="organizer"
+                value={eventData.organizer}
+                onChange={handleInputChange}
+                placeholder="e.g. Live Nation Middle East"
+                className="px-4 py-2.5 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-sm outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-semibold text-ticket-charcoal/60 uppercase">SEO Title</label>
+              <input
+                type="text"
+                name="seo_title"
+                value={eventData.seo_title}
+                onChange={handleInputChange}
+                placeholder={`${eventData.event_name || 'Event'} – Tickets | Ticket Mahal`}
+                className="px-4 py-2 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-xs outline-none"
+              />
+              <span className="text-[10px] font-mono text-ticket-charcoal/50 truncate">
+                Canonical: {PRODUCTION_ORIGIN}/events/{eventData.slug || 'event-slug'}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-semibold text-ticket-charcoal/60 uppercase">Meta Description</label>
+              <textarea
+                name="seo_description"
+                rows={2}
+                value={eventData.seo_description}
+                onChange={handleInputChange}
+                placeholder="Concise search engine preview text..."
+                className="px-4 py-2 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-xs outline-none"
+              />
             </div>
 
             <div className="flex items-center gap-3 py-2">
@@ -773,23 +956,62 @@ const AdminEventForm = () => {
                   className="px-4 py-2 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-xs outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
                 />
               </div>
+              <div className="flex flex-col gap-1.5 mt-2">
+                <label className="text-[10px] font-semibold text-ticket-charcoal/60 uppercase">Landscape Banner Image URL (Optional)</label>
+                <input
+                  type="text"
+                  name="backdrop_image"
+                  value={eventData.backdrop_image}
+                  onChange={handleInputChange}
+                  placeholder="https://example.com/banner.jpg"
+                  className="px-4 py-2 bg-ticket-ivory border border-ticket-beige/60 rounded-xl text-xs outline-none focus:border-ticket-gold focus:bg-white transition-all text-ticket-charcoal"
+                />
+              </div>
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={loading || uploadingImage}
-            className="w-full py-4 bg-ticket-charcoal text-ticket-white rounded-full font-semibold hover:bg-ticket-charcoal/90 shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2"
-          >
-            {loading ? (
-              <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-            ) : (
-              <>
-                <Save size={18} />
-                Save Event
-              </>
-            )}
-          </button>
+          <div className="flex flex-col gap-2.5">
+            <button
+              type="button"
+              disabled={loading || uploadingImage}
+              onClick={() => saveWithStatus('published')}
+              className="w-full py-4 bg-ticket-burgundy text-ticket-white rounded-full font-semibold hover:bg-[#601822] shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {loading ? (
+                <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : (
+                <>
+                  <Save size={18} />
+                  {isEdit ? 'Save & Publish Changes' : 'Publish Event'}
+                </>
+              )}
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={loading || uploadingImage}
+                onClick={() => saveWithStatus('draft')}
+                className="py-3 bg-ticket-ivory border border-ticket-beige text-ticket-charcoal rounded-full text-xs font-bold hover:border-ticket-burgundy transition-all cursor-pointer"
+              >
+                Save as Draft
+              </button>
+              <a
+                href={eventData.slug ? `/events/${eventData.slug}` : '/events'}
+                target="_blank"
+                rel="noreferrer"
+                className="py-3 bg-white border border-ticket-beige text-ticket-charcoal rounded-full text-xs font-bold hover:border-ticket-burgundy transition-all flex items-center justify-center gap-1.5"
+              >
+                <Eye size={14} /> Preview
+              </a>
+            </div>
+            <button
+              type="submit"
+              disabled={loading || uploadingImage}
+              className="w-full py-2.5 text-xs font-semibold text-ticket-charcoal/70 hover:text-ticket-burgundy underline"
+            >
+              Save Keeping Current Status ({eventData.status})
+            </button>
+          </div>
         </div>
       </form>
     </div>

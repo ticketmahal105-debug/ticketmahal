@@ -1,14 +1,15 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { 
-  LayoutDashboard, Calendar, Ticket, Users, Settings, LogOut, 
+  LayoutDashboard, Calendar, Ticket, Users, QrCode, LogOut, 
   Receipt, Tags, Map, FileBarChart, Layers, X 
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { hasPermission } from '../../utils/rbacUtils';
 
 const AdminSidebar = ({ mobileOpen, onCloseMobile }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { signOut } = useAuth();
+  const { signOut, staffProfile } = useAuth();
 
   const handleLogout = async () => {
     await signOut();
@@ -16,16 +17,17 @@ const AdminSidebar = ({ mobileOpen, onCloseMobile }) => {
   };
 
   const navItems = [
-    { label: 'Dashboard', icon: <LayoutDashboard size={18} />, path: '/admin' },
-    { label: 'Events', icon: <Calendar size={18} />, path: '/admin/events' },
-    { label: 'Bookings', icon: <Receipt size={18} />, path: '/admin/bookings' },
-    { label: 'Tickets', icon: <Ticket size={18} />, path: '/admin/tickets' },
-    { label: 'Users', icon: <Users size={18} />, path: '/admin/users' },
-    { label: 'Promo Codes', icon: <Tags size={18} />, path: '/admin/promo-codes' },
-    { label: 'Categories', icon: <Layers size={18} />, path: '/admin/categories' },
-    { label: 'Venues', icon: <Map size={18} />, path: '/admin/venues' },
-    { label: 'Reports', icon: <FileBarChart size={18} />, path: '/admin/reports' },
-  ];
+    { label: 'Dashboard', icon: <LayoutDashboard size={18} />, path: '/admin', permission: 'view_dashboard' },
+    { label: 'Check-in Scanner', icon: <QrCode size={18} />, path: '/admin/checkin', permission: 'scan_tickets' },
+    { label: 'Events', icon: <Calendar size={18} />, path: '/admin/events', permission: ['create_event', 'edit_event', 'publish_event', 'manage_inventory'] },
+    { label: 'Bookings', icon: <Receipt size={18} />, path: '/admin/bookings', permission: 'view_bookings' },
+    { label: 'Tickets', icon: <Ticket size={18} />, path: '/admin/tickets', permission: ['view_bookings', 'scan_tickets'] },
+    { label: 'Users & Staff', icon: <Users size={18} />, path: '/admin/users', permission: ['view_bookings', 'manage_staff', 'view_audit_logs'] },
+    { label: 'Promo Codes', icon: <Tags size={18} />, path: '/admin/promo-codes', permission: 'manage_promos' },
+    { label: 'Categories', icon: <Layers size={18} />, path: '/admin/categories', permission: 'manage_categories' },
+    { label: 'Venues', icon: <Map size={18} />, path: '/admin/venues', permission: 'manage_venues' },
+    { label: 'Reports', icon: <FileBarChart size={18} />, path: '/admin/reports', permission: 'view_financial_reports' },
+  ].filter((item) => !staffProfile || hasPermission(staffProfile, item.permission));
 
   const renderNavContent = (isMobile = false) => (
     <>

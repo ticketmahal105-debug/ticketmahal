@@ -6,14 +6,18 @@ import {
   upsertStaffMemberToStore,
   deleteStaffMemberFromStore,
   getAllEmailLogsFromStore,
+  getAllEmailOutboxFromStore,
   getAllCheckInsFromStore,
   saveBookingToStore 
 } from '../server/services/persistenceService.js';
 import { 
   serverBookingRegistry, 
   serverBookingTicketsMap,
+  sendConfirmationEmail,
+  getAuthoritativeEventRecord,
   getSupabaseAdmin 
 } from '../server/services/fulfillmentService.js';
+import { processDueEmailOutbox } from '../server/services/emailOutboxService.js';
 import { getActivities } from '../server/services/activityService.js';
 import { getAdminReservationsSnapshot } from '../server/services/cartService.js';
 import {
@@ -22,6 +26,8 @@ import {
   requireStaffPermission,
   recordSecurityAudit,
   setNoStoreSecurityHeaders,
+  validateAndTouchServerSession,
+  clearServerSessionActivity,
   checkRateLimit,
   incrementRateLimit
 } from '../server/services/adminAuthService.js';
@@ -56,13 +62,39 @@ export default async function handler(req, res) {
       return res.status(auth.statusCode || 401).json({ success: false, error: auth.error || 'Authentication required.' });
     }
     const staff = await resolveAuthoritativeStaffMember(auth.user, auth.supabase);
-    return res.status(200).json({ success: true, staff });
+    const isStaff = Boolean(staff && isStaffRole(staff.role));
+    const idleCheck = validateAndTouchServerSession({ user: auth.user, isStaff, req });
+    if (!idleCheck.valid) {
+      return res.status(401).json({ success: false, code: idleCheck.code, error: idleCheck.error });
+    }
+    return res.status(200).json({ success: true, staff, sessionPolicy: { timeoutMs: idleCheck.timeoutMs, remainingMs: idleCheck.remainingMs } });
+  }
+
+  // 1B. Validate & Refresh Active Session on User "Stay Signed In" (?action=touch_session)
+  if (req.method === 'POST' && (req.query?.action === 'touch_session' || req.body?.action === 'touch_session')) {
+    const auth = await resolveVerifiedAuthUser(req);
+    if (!auth.user) {
+      return res.status(auth.statusCode || 401).json({ success: false, code: 'SESSION_REVOKED', error: auth.error || 'Session is no longer valid.' });
+    }
+    const staff = await resolveAuthoritativeStaffMember(auth.user, auth.supabase);
+    if (staff?.is_disabled) {
+      return res.status(403).json({ success: false, code: 'STAFF_DISABLED', error: 'This account has been disabled.' });
+    }
+    const isStaff = Boolean(staff && isStaffRole(staff.role));
+    const idleCheck = validateAndTouchServerSession({ user: auth.user, isStaff, req, forceTouch: true });
+    if (!idleCheck.valid) {
+      return res.status(401).json({ success: false, code: idleCheck.code, error: idleCheck.error });
+    }
+    return res.status(200).json({ success: true, valid: true, timeoutMs: idleCheck.timeoutMs });
   }
 
   // 2. Security Auth Event Logging (never stores passwords or tokens)
   if (req.method === 'POST' && req.body?.action === 'log_auth_event') {
     const { eventType, email } = req.body || {};
     const auth = await resolveVerifiedAuthUser(req);
+    if (eventType === 'admin_logout' && auth.user?.id) {
+      clearServerSessionActivity(auth.user.id);
+    }
     const rateKey = `authlog:${String(email || auth.user?.email || 'anon').toLowerCase()}`;
     const rl = checkRateLimit(rateKey, 20, 5 * 60 * 1000);
     if (!rl.allowed) {
@@ -319,6 +351,17 @@ export default async function handler(req, res) {
       return res.status(result.statusCode || 200).json(result);
     }
 
+    if (action === 'process_email_outbox') {
+      const authCheck = await requireStaffPermission(req, res, ['resend_tickets', 'view_bookings']);
+      if (!authCheck.authorized) return;
+      const summary = await processDueEmailOutbox({
+        sendFn: sendConfirmationEmail,
+        getEventFn: getAuthoritativeEventRecord,
+        supabase: authCheck.supabase,
+      });
+      return res.status(200).json({ success: true, ...summary, emailOutbox: getAllEmailOutboxFromStore() });
+    }
+
     if (action === 'notify_schedule_change') {
       const authCheck = await requireStaffPermission(req, res, 'edit_event', { eventId: req.body?.event?.id });
       if (!authCheck.authorized) return;
@@ -408,6 +451,11 @@ export default async function handler(req, res) {
 
   try {
     const supabase = getAuth.supabase || getSupabaseAdmin();
+    await processDueEmailOutbox({
+      sendFn: sendConfirmationEmail,
+      getEventFn: getAuthoritativeEventRecord,
+      supabase,
+    }).catch(() => {});
 
     // 1. Collect bookings from persistence store and in-memory registry
     const persistentBookings = getAllBookingsFromStore();
@@ -598,6 +646,7 @@ export default async function handler(req, res) {
       tickets: allTickets,
       activities: activities,
       emailLogs: getAllEmailLogsFromStore(),
+      emailOutbox: getAllEmailOutboxFromStore(),
       checkIns: getAllCheckInsFromStore(),
       ...(canSeeStaff ? { staffMembers: staffList } : {}),
       reservations,

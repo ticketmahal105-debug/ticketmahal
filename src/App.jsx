@@ -45,6 +45,7 @@ import { LocationProvider } from './context/LocationContext';
 import { CartProvider } from './context/CartContext';
 import CartDrawer from './components/cart/CartDrawer';
 import CartPage from './pages/CartPage';
+import SessionTimeoutController from './components/auth/SessionTimeoutController';
 import AdminRoute from './routes/AdminRoute';
 import AdminLayout from './admin/layouts/AdminLayout';
 import AdminDashboard from './admin/pages/AdminDashboard';
@@ -158,6 +159,7 @@ function App() {
           <LocationProvider>
             <BrowserRouter>
           <AuthCallbackHandler />
+          <SessionTimeoutController />
           <CartDrawer />
           <Routes>
           <Route path="/" element={<Home />} />

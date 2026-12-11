@@ -82,6 +82,19 @@ const AdminEventForm = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  // Warn before accidental navigation/reload while editing unsaved event changes
+  useEffect(() => {
+    if (loading || fetching || !eventData?.event_name) return undefined;
+    const onBeforeUnload = (e) => {
+      if (!successMsg) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [loading, fetching, eventData?.event_name, successMsg]);
+
   const fetchEventData = async () => {
     setFetching(true);
     const { data, error } = await getAdminEventById(id, { adminScope: true });

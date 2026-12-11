@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, Check, Clock, AlertTriangle, ShieldCheck,
   User, Mail, Phone, ArrowLeft, Calendar, MapPin,
-  Download, CheckCircle2, Edit3, Trash2, Plus, Minus
+  Download, CheckCircle2, Edit3, Trash2, Plus, Minus, Send, Loader2, ExternalLink
 } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -19,7 +19,7 @@ import {
 } from '../../services/cartService';
 import { createDemoBooking } from '../../services/ngeniusService';
 import { saveLocalTickets } from '../../services/ticketsService';
-import { saveLocalBookings } from '../../services/bookingsService';
+import { saveLocalBookings, customerResendTickets } from '../../services/bookingsService';
 import { downloadTicketPdf } from '../../utils/ticketPdfGenerator';
 import { CONTACT_CONFIG } from '../../config/contactConfig';
 import { buildSeatRowsForEvent, calculateOrderTotals, formatAed, toFils } from '../../utils/pricingUtils';
@@ -84,6 +84,8 @@ export default function UnifiedBookingModal({
   const [isProcessingBooking, setIsProcessingBooking] = useState(false);
   const [confirmedBookingData, setConfirmedBookingData] = useState(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [resendingEmail, setResendingEmail] = useState(false);
+  const [resendNotice, setResendNotice] = useState(null);
   const checkoutIdemKeyRef = useRef(null);
 
   // Promo Code State
@@ -1547,8 +1549,64 @@ export default function UnifiedBookingModal({
         )}
 
         {/* STEP 4: BOOKING CONFIRMED */}
-        {step === 'CONFIRMED' && confirmedBookingData && (
-          <div className="p-8 text-center space-y-6 max-w-xl mx-auto">
+        {step === 'CONFIRMED' && confirmedBookingData && (() => {
+          const emailStatus = confirmedBookingData.emailStatus || (confirmedBookingData.emailSent ? 'accepted' : 'failed');
+          const isEmailAccepted = emailStatus === 'accepted' || emailStatus === 'delivered' || confirmedBookingData.emailSent;
+          const isEmailQueued = !isEmailAccepted && (emailStatus === 'delayed' || emailStatus === 'pending' || emailStatus === 'retrying' || emailStatus === 'processing' || confirmedBookingData.emailQueuedForRetry);
+
+          const handleConfirmationResend = async () => {
+            if (resendingEmail || !confirmedBookingData.booking?.booking_number) return;
+            setResendingEmail(true);
+            setResendNotice(null);
+            try {
+              if (user) {
+                const res = await customerResendTickets(confirmedBookingData.booking.booking_number);
+                setResendNotice({
+                  type: 'success',
+                  text: `Your confirmation email has been accepted for delivery to ${res.maskedRecipient || customerInfo.email}.`
+                });
+              } else {
+                const res = await fetch('/api/ticket-access?action=renew_link', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    email: customerInfo.email || confirmedBookingData.booking?.customer_email || '',
+                    bookingNumber: confirmedBookingData.booking.booking_number,
+                    token: confirmedBookingData.guestAccessToken || ''
+                  })
+                });
+                const json = await res.json();
+                if (!res.ok || !json.success) {
+                  throw new Error(json.error || 'Unable to resend confirmation email right now.');
+                }
+                setResendNotice({
+                  type: 'success',
+                  text: json.message || 'If your email matches this booking, a confirmation email has been queued.'
+                });
+              }
+            } catch (err) {
+              setResendNotice({
+                type: 'error',
+                text: err.message || 'Unable to resend confirmation email right now.'
+              });
+            } finally {
+              setResendingEmail(false);
+            }
+          };
+
+          const handleOpenDigitalTickets = () => {
+            onClose();
+            if (confirmedBookingData.guestAccessToken) {
+              navigate(`/tickets/access/${confirmedBookingData.guestAccessToken}`);
+            } else if (confirmedBookingData.booking?.booking_number) {
+              navigate(`/view-ticket/${confirmedBookingData.booking.booking_number}`);
+            } else {
+              navigate('/my-tickets');
+            }
+          };
+
+          return (
+          <div className="p-6 sm:p-8 text-center space-y-5 max-w-xl mx-auto">
             <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 mx-auto flex items-center justify-center shadow-inner">
               <CheckCircle2 size={36} />
             </div>
@@ -1560,10 +1618,43 @@ export default function UnifiedBookingModal({
               <h2 className="font-playfair text-3xl font-bold text-[#292725] mt-1">
                 {t('booking.youAreGoing')}
               </h2>
-              <p className="text-xs text-neutral-500 mt-1">
-                {t('booking.confirmationSent')}
-              </p>
             </div>
+
+            {/* Honest Email Notification Status Banner (QA #65) */}
+            <div
+              role="status"
+              className={`rounded-2xl border px-4 py-3 text-xs text-left flex items-start gap-2.5 ${
+                isEmailAccepted
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : isEmailQueued
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}
+            >
+              <Mail size={16} className="shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold">
+                  {isEmailAccepted
+                    ? 'Your confirmation email has been sent to your registered email address.'
+                    : isEmailQueued
+                      ? 'Your booking is confirmed. Your confirmation email is being prepared.'
+                      : 'Your booking is confirmed, but we could not send your confirmation email. You can still access your tickets below or request another email.'}
+                </p>
+                {customerInfo.email && (
+                  <p className="text-[11px] opacity-80">Recipient: {customerInfo.email}</p>
+                )}
+              </div>
+            </div>
+
+            {resendNotice && (
+              <div className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                resendNotice.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}>
+                {resendNotice.text}
+              </div>
+            )}
 
             <div className="bg-white p-5 rounded-2xl border border-[#EDE3D5] text-left text-xs space-y-2.5 shadow-sm">
               <div className="flex justify-between">
@@ -1583,28 +1674,34 @@ export default function UnifiedBookingModal({
                 <span className="font-semibold">{formatGstDate(movie.event_date || movie.releaseDate)} • {formatGstTime(selectedShowtime)} GST</span>
               </div>
               <div className="flex justify-between">
+                <span className="text-neutral-500">Ticket Quantity:</span>
+                <span className="font-semibold">{confirmedBookingData.booking?.quantity || confirmedBookingData.tickets?.length || 1} Ticket(s)</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-neutral-500">{t('booking.seats')}:</span>
-                <span className="font-bold text-[#7A1F2B] ltr-lock" dir="ltr">{selectedSeats.join(', ')}</span>
+                <span className="font-bold text-[#7A1F2B] ltr-lock" dir="ltr">
+                  {confirmedBookingData.booking?.seats || selectedSeats.join(', ') || 'General Admission'}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-neutral-500">{t('booking.totalPaid')}:</span>
-                <span className="font-bold text-emerald-700 font-mono">AED {confirmedBookingData.booking?.total_amount}</span>
+                <span className="font-bold text-emerald-700 font-mono">{formatAed(confirmedBookingData.booking?.total_amount ?? 0)}</span>
               </div>
             </div>
 
             {/* CTAs */}
-            <div className="flex flex-col sm:flex-row gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
-                onClick={() => {
-                  onClose();
-                  navigate('/my-tickets');
-                }}
-                className="flex-1 py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-md hover:bg-[#601822] transition-all text-xs uppercase tracking-wider"
+                type="button"
+                onClick={handleOpenDigitalTickets}
+                className="py-3.5 px-4 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-md hover:bg-[#601822] transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
               >
-                {t('booking.viewMyTickets')}
+                <ExternalLink size={14} />
+                View Digital E-Tickets
               </button>
 
               <button
+                type="button"
                 onClick={async () => {
                   if (confirmedBookingData.tickets?.[0]) {
                     setDownloadingPdf(true);
@@ -1617,11 +1714,34 @@ export default function UnifiedBookingModal({
                   }
                 }}
                 disabled={downloadingPdf}
-                className="flex-1 py-3.5 bg-white border border-[#EDE3D5] hover:border-[#7A1F2B] text-[#292725] font-bold rounded-xl transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-2"
+                className="py-3.5 px-4 bg-white border border-[#EDE3D5] hover:border-[#7A1F2B] text-[#292725] font-bold rounded-xl transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Download size={14} />
-                {downloadingPdf ? t('booking.generatingPdf') : t('booking.downloadPdf')}
+                {downloadingPdf ? t('booking.generatingPdf') : 'Download Tickets'}
               </button>
+
+              <button
+                type="button"
+                onClick={handleConfirmationResend}
+                disabled={resendingEmail}
+                className="py-3 px-4 bg-[#FAF6EE] border border-[#EDE3D5] hover:border-[#7A1F2B] text-[#7A1F2B] font-bold rounded-xl transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {resendingEmail ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                {resendingEmail ? 'Sending...' : 'Resend Confirmation Email'}
+              </button>
+
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    navigate('/my-bookings');
+                  }}
+                  className="py-3 px-4 bg-white border border-[#EDE3D5] hover:border-[#7A1F2B] text-[#292725] font-bold rounded-xl transition-all text-xs uppercase tracking-wider cursor-pointer"
+                >
+                  My Bookings
+                </button>
+              )}
             </div>
 
             <p className="text-[11px] text-neutral-500 pt-1">
@@ -1642,12 +1762,13 @@ export default function UnifiedBookingModal({
 
             <button
               onClick={handleClose}
-              className="text-xs text-neutral-400 hover:text-black transition-colors underline"
+              className="text-xs text-neutral-400 hover:text-black transition-colors underline cursor-pointer"
             >
               {t('booking.continueExploring')}
             </button>
           </div>
-        )}
+          );
+        })()}
 
       </motion.div>
     </div>

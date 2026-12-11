@@ -5,6 +5,7 @@ import {
   saveBookingToStore,
   recordEmailLogToStore,
   updateEmailLogStatusInStore,
+  updateEmailOutboxByProviderId,
   recordActivityToStore
 } from './persistenceService.js';
 import {
@@ -35,7 +36,7 @@ function isBookingDemo(b) {
 }
 
 function getResendFromAddress() {
-  return process.env.RESEND_FROM_EMAIL || process.env.FROM_EMAIL || 'Ticket Mahal <tickets@ticketmahal.com>';
+  return process.env.RESEND_FROM_EMAIL || process.env.FROM_EMAIL || 'Ticket Mahal <tickets@ticketmahal.ae>';
 }
 
 function verifyBookingOwnership(booking, user) {
@@ -734,7 +735,7 @@ export async function executeScheduleChangeNotification({ eventRecord, summaryMe
 
   let sentCount = 0;
   let failedCount = 0;
-  const fromEmail = process.env.FROM_EMAIL || 'Ticket Mahal <tickets@ticketmahal.com>';
+  const fromEmail = getResendFromAddress();
 
   for (const b of bookings) {
     const to = b.customer_email || b.profiles?.email;
@@ -1183,16 +1184,31 @@ export async function handleResendWebhookEvent({ payload, rawBody = null, header
   }
 
   const failureReason = evt.data?.bounce?.message || evt.data?.reason || null;
+  const eventNowIso = new Date().toISOString();
   const updatedLog = updateEmailLogStatusInStore(emailId, nextStatus, {
     failureReason,
     eventType,
   });
 
-  // Propagate status to matching booking
-  const matchedBooking = getAllBookingsFromStore().find((b) => b.last_resend_id === emailId);
+  const updatedOutbox = updateEmailOutboxByProviderId(emailId, {
+    status: nextStatus,
+    last_error: failureReason,
+    ...(nextStatus === 'delivered' ? { delivered_at: eventNowIso, next_retry_at: null } : {}),
+    ...(nextStatus === 'bounced' || nextStatus === 'failed' ? { bounced_at: eventNowIso, permanent_failure: true, next_retry_at: null } : {}),
+  });
+
+  // Propagate status cleanly to matching booking (confirmation + resend tracking)
+  const matchedBooking = getAllBookingsFromStore().find(
+    (b) => b.last_resend_id === emailId || (updatedOutbox?.booking_number && b.booking_number === updatedOutbox.booking_number)
+  );
   if (matchedBooking) {
     matchedBooking.last_email_delivery_status = nextStatus;
     matchedBooking.last_email_status = nextStatus;
+    if (updatedOutbox || !matchedBooking.confirmation_email_status || matchedBooking.confirmation_email_status === 'accepted' || matchedBooking.confirmation_email_status === 'pending') {
+      matchedBooking.confirmation_email_status = nextStatus;
+      if (nextStatus === 'delivered') matchedBooking.confirmation_email_delivered_at = eventNowIso;
+      if (failureReason) matchedBooking.confirmation_email_error = failureReason;
+    }
     saveBookingToStore(matchedBooking);
   }
 
@@ -1202,14 +1218,25 @@ export async function handleResendWebhookEvent({ payload, rawBody = null, header
       await db.from('email_logs').update({
         status: nextStatus,
         error_message: failureReason,
-        updated_at: new Date().toISOString(),
-        ...(nextStatus === 'delivered' ? { delivered_at: new Date().toISOString() } : {}),
-        ...(nextStatus === 'bounced' || nextStatus === 'failed' ? { bounced_at: new Date().toISOString() } : {}),
+        updated_at: eventNowIso,
+        ...(nextStatus === 'delivered' ? { delivered_at: eventNowIso } : {}),
+        ...(nextStatus === 'bounced' || nextStatus === 'failed' ? { bounced_at: eventNowIso } : {}),
+      }).eq('provider_message_id', emailId);
+
+      await db.from('email_outbox').update({
+        status: nextStatus,
+        last_error: failureReason,
+        updated_at: eventNowIso,
+        ...(nextStatus === 'delivered' ? { delivered_at: eventNowIso, next_retry_at: null } : {}),
+        ...(nextStatus === 'bounced' || nextStatus === 'failed' ? { bounced_at: eventNowIso, permanent_failure: true, next_retry_at: null } : {}),
       }).eq('provider_message_id', emailId);
 
       await db.from('bookings').update({
         last_email_delivery_status: nextStatus,
         last_email_status: nextStatus,
+        confirmation_email_status: nextStatus,
+        ...(nextStatus === 'delivered' ? { confirmation_email_delivered_at: eventNowIso } : {}),
+        ...(failureReason ? { confirmation_email_error: failureReason } : {}),
       }).eq('last_resend_id', emailId);
     } catch (_) {}
   }
@@ -1220,5 +1247,6 @@ export async function handleResendWebhookEvent({ payload, rawBody = null, header
     emailId,
     status: nextStatus,
     updatedLogId: updatedLog?.id || null,
+    updatedOutboxId: updatedOutbox?.id || null,
   };
 }

@@ -553,8 +553,13 @@ const AdminBookings = () => {
                           <span className={`inline-flex items-center px-3 py-1 rounded-full border text-[11px] font-semibold capitalize ${getStatusBadge(b.booking_status, b)}`}>
                             {b.booking_status || 'confirmed'}
                           </span>
-                          {b.refund_status && b.refund_status !== 'not_requested' && (
+                          {(b.confirmation_email_status || b.last_email_status) && (
                             <div className="text-[10px] font-mono text-ticket-charcoal/60 mt-1">
+                              Email: {b.confirmation_email_delivery_status || b.last_email_delivery_status || b.confirmation_email_status || b.last_email_status}
+                            </div>
+                          )}
+                          {b.refund_status && b.refund_status !== 'not_requested' && (
+                            <div className="text-[10px] font-mono text-ticket-charcoal/60 mt-0.5">
                               Refund: {b.refund_status}
                             </div>
                           )}

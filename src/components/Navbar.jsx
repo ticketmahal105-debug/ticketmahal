@@ -118,6 +118,19 @@ const Navbar = () => {
     }
   }, [location, user, loading, navigate]);
 
+  // Listen to SessionTimeoutController re-auth event anywhere in the app
+  useEffect(() => {
+    const onOpenAuthModal = (evt) => {
+      const nextReturn = evt?.detail?.returnPath;
+      if (isSafeRelativeRedirectPath(nextReturn)) {
+        setReturnPath(nextReturn);
+      }
+      setAuthOpen(true);
+    };
+    window.addEventListener('tm-open-auth-modal', onOpenAuthModal);
+    return () => window.removeEventListener('tm-open-auth-modal', onOpenAuthModal);
+  }, []);
+
   // Once authenticated, redirect back to the intended destination (only redirect back to /admin if verified permitted staff)
   useEffect(() => {
     if (user && returnPath) {

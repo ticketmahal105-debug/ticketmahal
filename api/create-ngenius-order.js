@@ -64,6 +64,7 @@ export default async function handler(req, res) {
           customerInfo,
           userId: verifiedUser?.id || userId || null,
           verifiedUserId: verifiedUser?.id || null,
+          verifiedEmail: verifiedUser?.email || null,
           cartId,
           guestSessionToken,
           idempotencyKey,
@@ -84,7 +85,11 @@ export default async function handler(req, res) {
           ticketAccessUrl: result.ticketAccessUrl,
           paymentMode: 'demo',
           emailSent: result.emailResult?.sent ?? false,
-          emailResult: result.emailResult
+          emailStatus: result.emailResult?.status || (result.emailResult?.sent ? 'accepted' : 'failed'),
+          emailQueuedForRetry: Boolean(result.emailResult?.queuedForRetry),
+          emailError: result.emailResult?.error || null,
+          emailResult: result.emailResult,
+          ownerEmailResult: result.ownerEmailResult
         });
       } catch (bookingErr) {
         const statusCode = bookingErr.statusCode || 400;

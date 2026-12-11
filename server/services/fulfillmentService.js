@@ -36,6 +36,16 @@ import {
   formatAed
 } from '../../src/utils/pricingUtils.js';
 import { formatGstDate, formatGstTime, formatGstDateTime, GST_TIMEZONE } from '../../src/utils/dateUtils.js';
+import { enqueueAndDispatchConfirmationEmail, processDueEmailOutbox } from './emailOutboxService.js';
+import { resolveProductionAssetUrl } from '../../src/utils/cancellationUtils.js';
+
+function cleanValidEmail(raw) {
+  const s = String(raw || '').trim();
+  if (!s || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return null;
+  const lower = s.toLowerCase();
+  if (lower === 'guest@ticketmahal.ae' || lower === 'anonymous' || lower === 'noreply@example.com') return null;
+  return s;
+}
 
 export function getSupabaseClient() {
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -140,28 +150,57 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
   const resendApiKey = process.env.RESEND_API_KEY;
   if (!resendApiKey) {
     console.log('[Email Notice] RESEND_API_KEY not configured. Email confirmation skipped safely.');
-    return { sent: false, reason: 'RESEND_API_KEY_NOT_SET' };
+    return { sent: false, httpStatus: 503, reason: 'RESEND_API_KEY_NOT_SET' };
   }
 
-  const fromAddress = process.env.RESEND_FROM_EMAIL || 'Ticket Mahal <onboarding@resend.dev>';
-  const toAddress = customerEmail;
-  if (!toAddress || !toAddress.includes('@')) {
-    return { sent: false, reason: 'INVALID_RECIPIENT' };
+  const fromAddress = process.env.RESEND_FROM_EMAIL || process.env.FROM_EMAIL || 'Ticket Mahal <tickets@ticketmahal.ae>';
+  const toAddress = cleanValidEmail(customerEmail);
+  if (!toAddress) {
+    return { sent: false, httpStatus: 422, reason: 'INVALID_RECIPIENT', error: 'A valid customer email address is required.' };
   }
 
   const isDemo = paymentMode === 'demo';
   const subject = isDemo
-    ? `Your Ticket Mahal Tickets Are Here [Demo] 🎟️`
-    : `Your Ticket Mahal Tickets Are Here 🎟️`;
+    ? 'Demo Booking Confirmed — Your E-Tickets Are Ready | Ticket Mahal'
+    : 'Booking Confirmed — Your E-Tickets Are Ready | Ticket Mahal';
 
   const appBaseUrl = (process.env.APP_URL || 'https://ticketmahal.com').replace(/\/+$/, '');
   const ticketAccessUrl = guestAccessToken
     ? `${appBaseUrl}/tickets/access/${guestAccessToken}`
     : `${appBaseUrl}/view-ticket/${booking.booking_number}`;
 
+  const firstName = String(customerName || 'Valued Guest').trim().split(/\s+/)[0] || 'Guest';
+  const posterUrl = resolveProductionAssetUrl(event.image || event.event_image);
   const seatsDisplay = tickets.map((t) => t.seat || 'Admission').join(', ');
   const formattedEventDate = formatGstDate(event.date || event.event_date);
   const formattedShowtime = formatGstTime(showtime || event.start_time || '07:30 PM');
+  const primaryCategory = booking.ticket_category || tickets[0]?.ticket_type || 'Standard Admission';
+
+  const textBody = [
+    isDemo ? 'DEMO BOOKING CONFIRMED — Ticket Mahal (No actual payment was collected)' : 'BOOKING CONFIRMED — Ticket Mahal',
+    '',
+    `Hello ${firstName},`,
+    '',
+    `Your reservation #${booking.booking_number} is confirmed.`,
+    `Event: ${event.title}`,
+    `Date & Time: ${formattedEventDate} at ${formattedShowtime} GST`,
+    `Venue: ${event.venue}, ${event.city}`,
+    `Ticket Category: ${primaryCategory}`,
+    `Seats / Admissions: ${seatsDisplay} (${tickets.length} Ticket(s))`,
+    `Ticket IDs: ${tickets.map((t) => `${t.ticket_number}${t.seat ? ` [Seat ${t.seat}]` : ''}`).join(', ')}`,
+    '',
+    `Subtotal: ${formatAed(booking.subtotal ?? booking.total_amount)}`,
+    `Discount${booking.promo_code ? ` (${booking.promo_code})` : ''}: ${Number(booking.discount_amount) > 0 ? `-${formatAed(booking.discount_amount)}` : formatAed(0)}`,
+    `Service Fee: ${formatAed(booking.service_fee || 0)}`,
+    `VAT: ${formatAed(booking.vat || 0)}`,
+    `Total (${booking.currency || 'AED'}): ${formatAed(booking.total_amount)}`,
+    `Payment Mode: ${isDemo ? 'Demo Checkout (No Payment Collected)' : (booking.payment_provider || 'N-Genius')}`,
+    '',
+    `View Digital E-Tickets: ${ticketAccessUrl}`,
+    '',
+    'Important: Arrive at least 30 minutes early and present your digital QR pass upon arrival at the venue entrance.',
+    'Support: support@ticketmahal.com | https://ticketmahal.com/contact',
+  ].join('\n');
 
   const htmlContent = `
     <!DOCTYPE html>
@@ -197,14 +236,16 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
           <div class="badge">Booking Confirmed ✓</div>
         </div>
         <div class="body">
-          ${isDemo ? '<div class="demo-flag">Demo Booking Mode</div>' : ''}
-          <div class="greeting">Hello ${customerName || 'Valued Guest'},</div>
+          ${isDemo ? '<div class="demo-flag">This is a demonstration booking. No actual payment has been collected.</div>' : ''}
+          <div class="greeting">Hello ${firstName},</div>
           <p style="color: #57524A; line-height: 1.5; margin: 0 0 15px 0;">
-            Your reservation is officially confirmed. Your digital ticket pass with secure QR entry is now ready in your Ticket Mahal account.
+            ${isDemo
+              ? 'Your demonstration reservation is confirmed. Your digital E-Tickets are ready below for testing purposes (not valid for genuine live event entry).'
+              : 'Your reservation is officially confirmed. Your digital ticket pass with secure QR entry is now ready.'}
           </p>
 
           <div style="text-align: center; margin: 20px 0;">
-            <img src="${event.image}" alt="${event.title}" style="width: 140px; height: 190px; object-fit: cover; border-radius: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.12); border: 1px solid #EFE9DE;" />
+            <img src="${posterUrl}" alt="${event.title} Official Event Poster" style="width: 150px; height: 210px; object-fit: contain; background: #1c1c1c; border-radius: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.12); border: 1px solid #EFE9DE;" />
           </div>
 
           <div class="event-card">
@@ -277,6 +318,10 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
             <a href="${ticketAccessUrl}" class="btn" style="letter-spacing: 1px;">VIEW DIGITAL E-TICKETS</a>
           </div>
 
+          <p style="font-size: 11px; color: #736E65; text-align: center; word-break: break-all; margin: 8px 0 16px 0;">
+            Direct E-Ticket link: <a href="${ticketAccessUrl}" style="color: #7A1F2B;">${ticketAccessUrl}</a>
+          </p>
+
           <p style="font-size: 12px; color: #736E65; text-align: center; margin-top: 20px;">
             Please present your digital QR code pass upon arrival at the venue entrance.
           </p>
@@ -293,6 +338,7 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8500) : undefined,
       headers: {
         'Authorization': `Bearer ${resendApiKey}`,
         'Content-Type': 'application/json'
@@ -300,20 +346,23 @@ export async function sendConfirmationEmail({ customerEmail, customerName, event
       body: JSON.stringify({
         from: fromAddress,
         to: [toAddress],
+        reply_to: 'support@ticketmahal.com',
         subject: subject,
-        html: htmlContent
+        html: htmlContent,
+        text: textBody,
+        headers: booking?.booking_number ? { 'X-Entity-Ref-ID': String(booking.booking_number) } : undefined
       })
     });
 
     if (!res.ok) {
       const errBody = await res.text();
-      return { sent: false, error: errBody };
+      return { sent: false, httpStatus: res.status, error: errBody };
     }
 
     const data = await res.json();
-    return { sent: true, id: data.id, messageId: data.id };
+    return { sent: true, httpStatus: res.status, id: data.id, messageId: data.id };
   } catch (err) {
-    return { sent: false, error: err.message };
+    return { sent: false, httpStatus: 504, error: err.message };
   }
 }
 
@@ -450,6 +499,7 @@ export async function fulfillConfirmedOrder({
   customerInfo = {},
   userId = null,
   verifiedUserId = null,
+  verifiedEmail = null,
   cartId = null,
   guestSessionToken = null,
   idempotencyKey = null,
@@ -705,6 +755,12 @@ export async function fulfillConfirmedOrder({
     const guestAccessToken = crypto.randomBytes(32).toString('base64url');
     const guestTokenHash = crypto.createHash('sha256').update(guestAccessToken).digest('hex');
     const nowIso = new Date().toISOString();
+    const accessExpiresIso = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
+    const resolvedCustomerEmail =
+      cleanValidEmail(customerInfo?.email) ||
+      cleanValidEmail(validatedCart?.customer_email) ||
+      cleanValidEmail(verifiedEmail) ||
+      null;
 
     if (pricing.appliedPromo) {
       await recordConfirmedPromoRedemption({
@@ -732,6 +788,7 @@ export async function fulfillConfirmedOrder({
       idempotency_key: idempotencyKey || null,
       access_token: guestAccessToken,
       access_token_hash: guestTokenHash,
+      access_token_expires_at: accessExpiresIso,
       user_id: verifiedUserId || userId || validatedCart?.user_id || null,
       event_id: eventRecord.id || authoritativeEventId,
       showtime: effectiveShowtime,
@@ -759,9 +816,11 @@ export async function fulfillConfirmedOrder({
       payment_status: paymentStatus,
       payment_method: paymentProvider === 'demo' ? 'Ticket Mahal Demo Checkout' : 'N-Genius Payment Gateway',
       payment_ref: assignedPaymentRef,
-      customer_name: customerInfo.name || 'Valued Guest',
-      customer_email: customerInfo.email || null,
-      customer_phone: customerInfo.phone || null,
+      customer_name: customerInfo.name || validatedCart?.customer_name || 'Valued Guest',
+      customer_email: resolvedCustomerEmail,
+      customer_phone: customerInfo.phone || validatedCart?.customer_phone || null,
+      confirmation_email_status: 'pending',
+      confirmation_email_attempts: 0,
       purchased_at: nowIso,
       created_at: nowIso,
       confirmed_at: nowIso,
@@ -914,12 +973,12 @@ export async function fulfillConfirmedOrder({
       }
     }
 
-    // 6. Audit Log & Emails
+    // 6. Audit Log & Independent Transactional Email Dispatch (Outbox + Owner Notification)
     try {
       await logActivity({
         action: 'booking_confirmed',
-        customer: customerInfo.name || 'Guest User',
-        email: customerInfo.email || 'anonymous',
+        customer: insertedBooking.customer_name || 'Guest User',
+        email: resolvedCustomerEmail || 'anonymous',
         event: eventSummary.title,
         bookingReference: bookingNumber,
         status: 'success',
@@ -927,31 +986,72 @@ export async function fulfillConfirmedOrder({
       });
     } catch (_) {}
 
-    let emailResult = { sent: false };
-    try {
-      emailResult = await sendConfirmationEmail({
-        customerEmail: customerInfo.email,
-        customerName: customerInfo.name,
-        event: eventSummary,
-        showtime: effectiveShowtime,
+    const [custSettled, ownerSettled] = await Promise.allSettled([
+      enqueueAndDispatchConfirmationEmail({
         booking: insertedBooking,
         tickets: generatedTickets,
+        event: eventSummary,
+        customerEmail: resolvedCustomerEmail,
+        customerName: insertedBooking.customer_name,
+        showtime: effectiveShowtime,
         paymentMode,
-        guestAccessToken
-      });
-    } catch (mailErr) {
-      console.warn('[Fulfillment] Customer email delivery failed safely:', mailErr.message);
+        guestAccessToken,
+        sendFn: sendConfirmationEmail,
+        supabase,
+      }),
+      sendOwnerBookingNotification({
+        booking: insertedBooking,
+        tickets: generatedTickets,
+        event: eventSummary,
+        seats: seatsList,
+      }),
+    ]);
+
+    const emailResult = custSettled.status === 'fulfilled'
+      ? custSettled.value
+      : { sent: false, status: 'failed', error: custSettled.reason?.message || 'Confirmation dispatch exception' };
+
+    const ownerEmailResult = ownerSettled.status === 'fulfilled'
+      ? ownerSettled.value
+      : { sent: false, error: ownerSettled.reason?.message || 'Owner notification exception' };
+
+    // Record accurate email lifecycle status on the authoritative booking
+    insertedBooking.confirmation_email_status = emailResult.status || (emailResult.sent ? 'accepted' : 'failed');
+    insertedBooking.last_email_status = insertedBooking.confirmation_email_status;
+    insertedBooking.confirmation_email_sent_at = emailResult.sentAt || nowIso;
+    insertedBooking.last_email_sent_at = insertedBooking.confirmation_email_sent_at;
+    insertedBooking.confirmation_email_accepted_at = emailResult.acceptedAt || null;
+    insertedBooking.confirmation_email_attempts = emailResult.attemptCount || 1;
+    insertedBooking.confirmation_email_error = emailResult.sent ? null : (emailResult.error || emailResult.reason || null);
+    insertedBooking.last_resend_id = emailResult.id || emailResult.messageId || null;
+    insertedBooking.owner_email_status = ownerEmailResult.sent ? 'accepted' : 'failed';
+
+    saveBookingToStore(insertedBooking);
+    serverBookingRegistry.set(bookingNumber, insertedBooking);
+    serverBookingRegistry.set(guestAccessToken, insertedBooking);
+    serverBookingRegistry.set(guestTokenHash, insertedBooking);
+
+    if (supabase) {
+      try {
+        await supabase
+          .from('bookings')
+          .update({
+            confirmation_email_status: insertedBooking.confirmation_email_status,
+            last_email_status: insertedBooking.last_email_status,
+            confirmation_email_sent_at: insertedBooking.confirmation_email_sent_at,
+            confirmation_email_accepted_at: insertedBooking.confirmation_email_accepted_at,
+            confirmation_email_attempts: insertedBooking.confirmation_email_attempts,
+            confirmation_email_error: insertedBooking.confirmation_email_error,
+            last_resend_id: insertedBooking.last_resend_id,
+            owner_email_status: insertedBooking.owner_email_status,
+            access_token_expires_at: accessExpiresIso,
+          })
+          .eq('booking_number', bookingNumber);
+      } catch (_) {}
     }
 
-    let ownerEmailResult = { sent: false };
-    try {
-      ownerEmailResult = await sendOwnerBookingNotification({
-        booking: insertedBooking,
-        tickets: generatedTickets,
-        event: eventSummary,
-        seats: seatsList
-      });
-    } catch (_) {}
+    // Drain any previously delayed due outbox tasks in background cleanly
+    processDueEmailOutbox({ sendFn: sendConfirmationEmail, getEventFn: getAuthoritativeEventRecord, supabase }).catch(() => {});
 
     const ticketAccessUrl = `${appBaseUrl}/tickets/access/${guestAccessToken}`;
 

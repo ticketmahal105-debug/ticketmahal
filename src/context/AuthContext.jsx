@@ -1,6 +1,15 @@
-import { createContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { isStaffRole, normalizeStaffRole, resolveStaffPermissions } from '../utils/rbacUtils';
+import {
+  TM_AUTH_CHANNEL,
+  TM_LAST_ACTIVITY_KEY,
+  TM_RETURN_PATH_KEY,
+  getIdleTimeoutMsForRole,
+  getSessionWarningLeadMs,
+  evaluateSessionActivityState,
+} from '../utils/sessionTimeoutUtils';
+import { isSafeRelativeRedirectPath } from '../utils/cancellationUtils';
 
 export const AuthContext = createContext({
   user: null,
@@ -8,13 +17,48 @@ export const AuthContext = createContext({
   loading: true,
   staffProfile: null,
   staffLoading: true,
+  sessionWarning: { isOpen: false, remainingSeconds: 0, isValidating: false },
+  sessionExpired: { isOpen: false, returnPath: '/' },
   refreshStaffProfile: async () => {},
+  staySignedIn: async () => false,
+  dismissExpiredModal: () => {},
+  triggerSessionExpired: () => {},
   signUp: async () => {},
   signIn: async () => {},
+  signInWithGoogle: async () => {},
   signOut: async () => {},
   resetPassword: async () => {},
   updatePassword: async () => {}
 });
+
+function clearSensitiveLocalCacheOnly() {
+  if (typeof window === 'undefined') return;
+  try {
+    // Preserve tm_cart_ref & tm_guest_session so active 10-min seat holds survive re-login!
+    localStorage.removeItem('tm_local_bookings');
+    localStorage.removeItem('tm_local_tickets');
+  } catch (_) {}
+}
+
+function readStoredActivity(userId = null) {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(TM_LAST_ACTIVITY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (userId && parsed?.userId && parsed.userId !== userId) return null;
+    return Number(parsed?.ts) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeStoredActivity(ts, userId) {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    localStorage.setItem(TM_LAST_ACTIVITY_KEY, JSON.stringify({ ts, userId }));
+  } catch (_) {}
+}
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
@@ -22,6 +66,69 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const [staffProfile, setStaffProfile] = useState(null);
   const [staffLoading, setStaffLoading] = useState(true);
+
+  const [sessionWarning, setSessionWarning] = useState({
+    isOpen: false,
+    remainingSeconds: 0,
+    isValidating: false,
+  });
+  const [sessionExpired, setSessionExpired] = useState({
+    isOpen: false,
+    returnPath: '/',
+  });
+
+  const lastActivityRef = useRef(0);
+  const lastThrottleWriteRef = useRef(0);
+  const expiringLockRef = useRef(false);
+  const broadcastRef = useRef(null);
+
+  const broadcastAuthSync = useCallback((type, extra = {}) => {
+    if (typeof window === 'undefined') return;
+    try {
+      broadcastRef.current?.postMessage({ type, ts: Date.now(), ...extra });
+    } catch (_) {}
+    try {
+      localStorage.setItem('tm_auth_sync_ping', JSON.stringify({ type, ts: Date.now(), ...extra }));
+    } catch (_) {}
+  }, []);
+
+  const expireAndSignOut = useCallback(async ({ reason = 'idle', broadcast = true } = {}) => {
+    if (expiringLockRef.current) return;
+    expiringLockRef.current = true;
+
+    let safeReturn = '/';
+    if (typeof window !== 'undefined') {
+      const candidate = window.location.pathname + window.location.search;
+      if (isSafeRelativeRedirectPath(candidate)) {
+        safeReturn = candidate;
+        try {
+          sessionStorage.setItem(TM_RETURN_PATH_KEY, safeReturn);
+        } catch (_) {}
+      }
+      try {
+        localStorage.removeItem(TM_LAST_ACTIVITY_KEY);
+      } catch (_) {}
+    }
+
+    clearSensitiveLocalCacheOnly();
+    setSessionWarning({ isOpen: false, remainingSeconds: 0, isValidating: false });
+    setStaffProfile(null);
+    setSession(null);
+    setUser(null);
+
+    if (broadcast) {
+      broadcastAuthSync('SESSION_EXPIRED', { reason });
+    }
+
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch (_) {}
+
+    setSessionExpired({ isOpen: true, returnPath: safeReturn });
+    setTimeout(() => {
+      expiringLockRef.current = false;
+    }, 500);
+  }, [broadcastAuthSync]);
 
   const loadAuthoritativeStaffProfile = useCallback(async (activeSession) => {
     const activeUser = activeSession?.user;
@@ -33,13 +140,24 @@ export const AuthProvider = ({ children }) => {
 
     setStaffLoading(true);
     try {
-      // 1. Authoritative server RBAC verification using verified Supabase JWT
       if (activeSession?.access_token) {
         try {
+          const ts = readStoredActivity(activeUser.id) || lastActivityRef.current;
           const res = await fetch('/api/admin-bookings?action=me', {
-            headers: { Authorization: `Bearer ${activeSession.access_token}` },
+            headers: {
+              Authorization: `Bearer ${activeSession.access_token}`,
+              'X-Background-Poll': '1',
+              ...(ts ? { 'X-Session-Last-Active': String(ts) } : {}),
+            },
           });
           const cType = res.headers.get('content-type') || '';
+          if (res.status === 401) {
+            const errJson = cType.includes('application/json') ? await res.json().catch(() => ({})) : {};
+            if (errJson?.code === 'SESSION_IDLE_EXPIRED') {
+              await expireAndSignOut({ reason: 'server_idle_expired', broadcast: true });
+              return null;
+            }
+          }
           if (res.ok && cType.includes('application/json')) {
             const json = await res.json();
             if (json.success && json.staff) {
@@ -55,7 +173,6 @@ export const AuthProvider = ({ children }) => {
         } catch (_) {}
       }
 
-      // 2. Fallback to RLS-protected profiles table (never trusts user_metadata)
       const { data: prof } = await supabase
         .from('profiles')
         .select('id, email, first_name, last_name, role, status, is_disabled')
@@ -93,16 +210,37 @@ export const AuthProvider = ({ children }) => {
     } finally {
       setStaffLoading(false);
     }
-  }, []);
+  }, [expireAndSignOut]);
 
+  // Initialize auth & immediately check if stored session already went stale while closed
   useEffect(() => {
     const initializeAuth = async () => {
       try {
         const { data: { session: curSession }, error } = await supabase.auth.getSession();
         if (error) throw error;
-        setSession(curSession);
-        setUser(curSession?.user ?? null);
-        await loadAuthoritativeStaffProfile(curSession);
+
+        if (curSession?.user) {
+          const resolvedStaff = await loadAuthoritativeStaffProfile(curSession);
+          const isStaff = Boolean(resolvedStaff && isStaffRole(resolvedStaff.role));
+          const storedTs = readStoredActivity(curSession.user.id);
+          const timeoutMs = getIdleTimeoutMsForRole(isStaff);
+          const now = Date.now();
+
+          if (storedTs && (now - storedTs) >= timeoutMs) {
+            await expireAndSignOut({ reason: 'stale_on_reload', broadcast: true });
+            return;
+          }
+
+          const initTs = storedTs || now;
+          lastActivityRef.current = initTs;
+          writeStoredActivity(initTs, curSession.user.id);
+          setSession(curSession);
+          setUser(curSession.user);
+        } else {
+          setSession(null);
+          setUser(null);
+          setStaffLoading(false);
+        }
       } catch (error) {
         console.error('Error getting session:', error.message);
         setStaffLoading(false);
@@ -114,16 +252,193 @@ export const AuthProvider = ({ children }) => {
     initializeAuth();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, nextSession) => {
+      (event, nextSession) => {
+        if (event === 'SIGNED_OUT') {
+          clearSensitiveLocalCacheOnly();
+          setSession(null);
+          setUser(null);
+          setStaffProfile(null);
+          setStaffLoading(false);
+          setLoading(false);
+          return;
+        }
+
+        // CRITICAL: TOKEN_REFRESHED is automatic — do NOT reset inactivity timer!
+        if (event === 'SIGNED_IN' && nextSession?.user) {
+          const now = Date.now();
+          lastActivityRef.current = now;
+          writeStoredActivity(now, nextSession.user.id);
+          setSessionExpired({ isOpen: false, returnPath: '/' });
+          setSessionWarning({ isOpen: false, remainingSeconds: 0, isValidating: false });
+          broadcastAuthSync('ACTIVITY', { userId: nextSession.user.id, activityTs: now });
+        }
+
         setSession(nextSession);
         setUser(nextSession?.user ?? null);
         setLoading(false);
-        loadAuthoritativeStaffProfile(nextSession);
+        if (nextSession?.user && event !== 'TOKEN_REFRESHED') {
+          loadAuthoritativeStaffProfile(nextSession);
+        }
       }
     );
 
     return () => subscription.unsubscribe();
-  }, [loadAuthoritativeStaffProfile]);
+  }, [loadAuthoritativeStaffProfile, expireAndSignOut, broadcastAuthSync]);
+
+  // Real user activity listeners + 1-second inactivity evaluation + multi-tab synchronization
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      broadcastRef.current = new BroadcastChannel(TM_AUTH_CHANNEL);
+      broadcastRef.current.onmessage = (evt) => {
+        const msg = evt?.data;
+        if (!msg) return;
+        if (msg.type === 'LOGOUT') {
+          clearSensitiveLocalCacheOnly();
+          setSessionWarning({ isOpen: false, remainingSeconds: 0, isValidating: false });
+          setSession(null);
+          setUser(null);
+          setStaffProfile(null);
+          supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        } else if (msg.type === 'SESSION_EXPIRED') {
+          expireAndSignOut({ reason: 'cross_tab_expired', broadcast: false });
+        } else if (msg.type === 'ACTIVITY' && msg.activityTs && user?.id && msg.userId === user.id) {
+          lastActivityRef.current = Math.max(lastActivityRef.current, msg.activityTs);
+          setSessionWarning((prev) => (prev.isOpen ? { isOpen: false, remainingSeconds: 0, isValidating: false } : prev));
+        }
+      };
+    }
+
+    const onStorage = (e) => {
+      if (e.key === TM_LAST_ACTIVITY_KEY && e.newValue && user?.id) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (parsed?.userId === user.id && parsed?.ts) {
+            lastActivityRef.current = Math.max(lastActivityRef.current, Number(parsed.ts));
+          }
+        } catch (_) {}
+      } else if (e.key === 'tm_auth_sync_ping' && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (parsed?.type === 'LOGOUT') {
+            clearSensitiveLocalCacheOnly();
+            setSession(null);
+            setUser(null);
+            setStaffProfile(null);
+          } else if (parsed?.type === 'SESSION_EXPIRED') {
+            expireAndSignOut({ reason: 'cross_tab_storage', broadcast: false });
+          }
+        } catch (_) {}
+      }
+    };
+
+    const onServerIdleEvent = () => {
+      if (user) {
+        expireAndSignOut({ reason: 'server_rejected_idle', broadcast: true });
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('tm-session-expired', onServerIdleEvent);
+
+    return () => {
+      broadcastRef.current?.close();
+      broadcastRef.current = null;
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('tm-session-expired', onServerIdleEvent);
+    };
+  }, [user, expireAndSignOut]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user?.id) return undefined;
+
+    const isStaff = Boolean(staffProfile && isStaffRole(staffProfile.role));
+    const timeoutMs = getIdleTimeoutMsForRole(isStaff);
+    const warningLeadMs = getSessionWarningLeadMs();
+
+    const recordGenuineUserActivity = () => {
+      // Do not silently dismiss warning via stray mousemove once warning modal is visible — require explicit "Stay Signed In"!
+      if (sessionWarning.isOpen) return;
+      const now = Date.now();
+      if (now - lastThrottleWriteRef.current < 4000) return;
+      lastThrottleWriteRef.current = now;
+      lastActivityRef.current = now;
+      writeStoredActivity(now, user.id);
+      broadcastAuthSync('ACTIVITY', { userId: user.id, activityTs: now });
+    };
+
+    const events = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, recordGenuineUserActivity, { passive: true }));
+
+    const intervalId = setInterval(() => {
+      const storedTs = readStoredActivity(user.id);
+      const effectiveLast = Math.max(lastActivityRef.current || 0, storedTs || 0);
+      if (!effectiveLast) return;
+
+      const state = evaluateSessionActivityState({
+        lastActivityMs: effectiveLast,
+        nowMs: Date.now(),
+        timeoutMs,
+        warningLeadMs,
+      });
+
+      if (state.isExpired) {
+        expireAndSignOut({ reason: 'inactivity_timeout', broadcast: true });
+      } else if (state.showWarning) {
+        setSessionWarning({
+          isOpen: true,
+          remainingSeconds: state.remainingSeconds,
+          isValidating: false,
+        });
+      } else {
+        setSessionWarning((prev) => (prev.isOpen ? { isOpen: false, remainingSeconds: 0, isValidating: false } : prev));
+      }
+    }, 1000);
+
+    return () => {
+      clearInterval(intervalId);
+      events.forEach((ev) => window.removeEventListener(ev, recordGenuineUserActivity));
+    };
+  }, [user?.id, staffProfile, sessionWarning.isOpen, expireAndSignOut, broadcastAuthSync]);
+
+  const staySignedIn = useCallback(async () => {
+    if (!user?.id) return false;
+    setSessionWarning((prev) => ({ ...prev, isValidating: true }));
+    try {
+      const { data: { session: liveSession } } = await supabase.auth.getSession();
+      if (!liveSession?.access_token) {
+        await expireAndSignOut({ reason: 'revoked_on_stay', broadcast: true });
+        return false;
+      }
+
+      const now = Date.now();
+      const res = await fetch('/api/admin-bookings?action=touch_session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${liveSession.access_token}`,
+          'X-Session-Last-Active': String(lastActivityRef.current || now),
+        },
+        body: JSON.stringify({ action: 'touch_session' }),
+      });
+
+      if (!res.ok) {
+        await expireAndSignOut({ reason: 'server_rejected_stay', broadcast: true });
+        return false;
+      }
+
+      lastActivityRef.current = now;
+      lastThrottleWriteRef.current = now;
+      writeStoredActivity(now, user.id);
+      broadcastAuthSync('ACTIVITY', { userId: user.id, activityTs: now });
+      setSessionWarning({ isOpen: false, remainingSeconds: 0, isValidating: false });
+      return true;
+    } catch (_) {
+      await expireAndSignOut({ reason: 'stay_validation_failed', broadcast: true });
+      return false;
+    }
+  }, [user?.id, expireAndSignOut, broadcastAuthSync]);
 
   const signUp = async (email, password, metadata) => {
     const normalizedEmail = (email || '').trim();
@@ -139,7 +454,7 @@ export const AuthProvider = ({ children }) => {
 
     return await supabase.auth.signUp({
       email: normalizedEmail,
-      password, // Password remains completely untouched
+      password,
       options: {
         data: metadata,
         emailRedirectTo,
@@ -151,22 +466,30 @@ export const AuthProvider = ({ children }) => {
     const normalizedEmail = (email || '').trim();
     return await supabase.auth.signInWithPassword({
       email: normalizedEmail,
-      password, // Password remains completely untouched
+      password,
     });
   };
 
   const signOut = async () => {
-    if (session?.access_token && isStaffRole(staffProfile?.role)) {
+    if (session?.access_token) {
       fetch('/api/admin-bookings', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.access_token}`,
         },
-        body: JSON.stringify({ action: 'log_auth_event', eventType: 'admin_logout' }),
+        body: JSON.stringify({ action: 'log_auth_event', eventType: isStaffRole(staffProfile?.role) ? 'admin_logout' : 'login_success' }),
       }).catch(() => {});
     }
+    try {
+      localStorage.removeItem(TM_LAST_ACTIVITY_KEY);
+    } catch (_) {}
+    clearSensitiveLocalCacheOnly();
+    setSessionWarning({ isOpen: false, remainingSeconds: 0, isValidating: false });
     setStaffProfile(null);
+    setSession(null);
+    setUser(null);
+    broadcastAuthSync('LOGOUT');
     return await supabase.auth.signOut();
   };
 
@@ -213,7 +536,12 @@ export const AuthProvider = ({ children }) => {
     loading,
     staffProfile,
     staffLoading,
+    sessionWarning,
+    sessionExpired,
     refreshStaffProfile: () => loadAuthoritativeStaffProfile(session),
+    staySignedIn,
+    dismissExpiredModal: () => setSessionExpired((prev) => ({ ...prev, isOpen: false })),
+    triggerSessionExpired: () => expireAndSignOut({ reason: 'manual_trigger', broadcast: true }),
     signUp,
     signIn,
     signInWithGoogle,

@@ -106,6 +106,10 @@ function mapBookingToRow(b) {
     'Payment Status': b.payment_status || 'demo_paid',
     'Booking Status': b.booking_status || 'confirmed',
     'Refund Status': b.refund_status || 'not_requested',
+    'Confirmation Email Status': b.last_email_delivery_status || b.confirmation_email_status || b.last_email_status || 'pending',
+    'Email Sent At (GST)': b.confirmation_email_sent_at ? formatGstDateTime(b.confirmation_email_sent_at) : (b.last_email_sent_at ? formatGstDateTime(b.last_email_sent_at) : '—'),
+    'Email Delivered At (GST)': b.confirmation_email_delivered_at ? formatGstDateTime(b.confirmation_email_delivered_at) : '—',
+    'Resend Count': Number(b.resend_count || 0),
     'Purchase Date': formatGstDate(purchaseTimestamp),
     'Purchase Time': `${formatGstTime(purchaseTimestamp)} GST`,
   };

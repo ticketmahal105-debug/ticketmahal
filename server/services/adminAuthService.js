@@ -11,9 +11,61 @@ import {
   hasPermission,
   canAccessEvent
 } from '../../src/utils/rbacUtils.js';
+import { getIdleTimeoutMsForRole } from '../../src/utils/sessionTimeoutUtils.js';
 
 // In-memory rate limiter for login / resend / sensitive admin attempts
 const rateBuckets = new Map();
+// Authoritative server-side session idle tracker (userId -> lastActiveMs)
+const sessionLastActiveMap = new Map();
+
+export function clearServerSessionActivity(userId) {
+  if (userId) sessionLastActiveMap.delete(String(userId));
+}
+
+/**
+ * Validates that an authenticated user/staff session has not exceeded the inactivity timeout policy.
+ * Automatic background polls (x-background-poll: 1) never reset the idle timer.
+ */
+export function validateAndTouchServerSession({ user, isStaff = false, req = {}, nowMs = Date.now(), forceTouch = false } = {}) {
+  if (!user?.id) {
+    return { valid: false, code: 'UNAUTHORIZED', error: 'Authentication required.' };
+  }
+  const timeoutMs = getIdleTimeoutMsForRole(isStaff);
+  const rawHeader = req.headers?.['x-session-last-active'] || req.headers?.['X-Session-Last-Active'];
+  const clientLastActive = rawHeader ? Number(rawHeader) : null;
+  const serverLastActive = sessionLastActiveMap.get(String(user.id)) || null;
+  const lastSignInMs = user.last_sign_in_at ? Date.parse(user.last_sign_in_at) : 0;
+
+  let candidateLast = null;
+  if (Number.isFinite(clientLastActive) && clientLastActive > 0 && serverLastActive) {
+    candidateLast = Math.min(clientLastActive, serverLastActive);
+  } else if (serverLastActive) {
+    candidateLast = serverLastActive;
+  } else if (Number.isFinite(clientLastActive) && clientLastActive > 0) {
+    candidateLast = clientLastActive;
+  }
+
+  // Fresh login supersedes prior idle record from an older session
+  if (candidateLast && Number.isFinite(lastSignInMs) && lastSignInMs > candidateLast) {
+    candidateLast = lastSignInMs;
+  }
+
+  if (candidateLast && (nowMs - candidateLast) > timeoutMs) {
+    sessionLastActiveMap.delete(String(user.id));
+    return {
+      valid: false,
+      code: 'SESSION_IDLE_EXPIRED',
+      error: 'Your session has expired due to inactivity. For your security, please sign in again.',
+    };
+  }
+
+  const isBackgroundPoll = String(req.headers?.['x-background-poll'] || req.headers?.['X-Background-Poll'] || '') === '1';
+  if (forceTouch || !isBackgroundPoll) {
+    sessionLastActiveMap.set(String(user.id), nowMs);
+  }
+
+  return { valid: true, timeoutMs, remainingMs: candidateLast ? Math.max(0, timeoutMs - (nowMs - candidateLast)) : timeoutMs };
+}
 
 export function checkRateLimit(bucketKey, maxAttempts = 5, windowMs = 10 * 60 * 1000) {
   const now = Date.now();
@@ -214,6 +266,18 @@ export async function requireStaffPermission(req, res, permission = null, { even
       });
     }
     return { authorized: false, statusCode: 403, user: auth.user, staff };
+  }
+
+  const idleCheck = validateAndTouchServerSession({ user: auth.user, isStaff: true, req });
+  if (!idleCheck.valid) {
+    if (!silent) {
+      res.status(401).json({
+        success: false,
+        code: idleCheck.code,
+        error: idleCheck.error,
+      });
+    }
+    return { authorized: false, statusCode: 401, user: null, staff: null, code: idleCheck.code };
   }
 
   if (staff.is_disabled || staff.status === 'disabled') {

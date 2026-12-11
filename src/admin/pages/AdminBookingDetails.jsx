@@ -513,14 +513,61 @@ const AdminBookingDetails = () => {
           </div>
 
           {/* Email Delivery Audit Tracking */}
-          <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm">
-            <div className="flex items-center gap-2 text-ticket-burgundy text-xs font-semibold uppercase tracking-wider mb-3">
-              <Mail size={14} />
-              <span>Email Delivery Tracking (Resend)</span>
+          <div className="bg-ticket-white border border-ticket-beige/60 rounded-3xl p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-ticket-burgundy text-xs font-semibold uppercase tracking-wider">
+                <Mail size={14} />
+                <span>Email Delivery Tracking (Resend · Asia/Dubai GST)</span>
+              </div>
+              <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                (booking.last_email_delivery_status || booking.confirmation_email_status || booking.last_email_status) === 'delivered' ||
+                (booking.confirmation_email_status || booking.last_email_status) === 'accepted'
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : (booking.confirmation_email_status || booking.last_email_status) === 'bounced' ||
+                    (booking.confirmation_email_status || booking.last_email_status) === 'failed'
+                    ? 'bg-red-50 text-red-700 border-red-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}>
+                {booking.last_email_delivery_status || booking.confirmation_email_status || booking.last_email_status || 'pending'}
+              </span>
             </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-ticket-ivory/50 border border-ticket-beige/50 rounded-2xl p-3.5 text-xs">
+              <div>
+                <span className="text-[10px] uppercase text-ticket-charcoal/50 font-semibold block">Original Send (GST)</span>
+                <span className="font-mono text-ticket-charcoal">
+                  {booking.confirmation_email_sent_at ? formatGstDateTime(booking.confirmation_email_sent_at) : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-ticket-charcoal/50 font-semibold block">Delivered (GST)</span>
+                <span className="font-mono text-ticket-charcoal">
+                  {booking.confirmation_email_delivered_at ? formatGstDateTime(booking.confirmation_email_delivered_at) : 'Awaiting Webhook'}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-ticket-charcoal/50 font-semibold block">Last Resend (GST)</span>
+                <span className="font-mono text-ticket-charcoal">
+                  {booking.last_email_sent_at ? formatGstDateTime(booking.last_email_sent_at) : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-ticket-charcoal/50 font-semibold block">Attempts / Resends</span>
+                <span className="font-mono font-bold text-ticket-charcoal">
+                  {booking.confirmation_email_attempts || 1} / {booking.resend_count || 0}
+                </span>
+              </div>
+            </div>
+
+            {booking.confirmation_email_error && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+                <strong>Last Failure Reason:</strong> {booking.confirmation_email_error}
+              </div>
+            )}
+
             {emailLogs.length === 0 ? (
               <p className="text-xs text-ticket-charcoal/55">
-                Initial confirmation processed at purchase ({formatGstDateTime(booking.purchased_at || booking.created_at)}). Any admin resend attempts appear here with Resend acceptance IDs.
+                Detailed email log entries and Resend provider message IDs appear below once recorded.
               </p>
             ) : (
               <div className="space-y-2 text-xs">

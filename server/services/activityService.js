@@ -82,8 +82,9 @@ export async function sendOwnerBookingNotification({ booking, tickets, event, se
     return { sent: false, reason: 'RESEND_API_KEY_NOT_SET' };
   }
 
-  const fromAddress = process.env.RESEND_FROM_EMAIL || 'Ticket Mahal Alerts <onboarding@resend.dev>';
+  const fromAddress = process.env.RESEND_FROM_EMAIL || process.env.FROM_EMAIL || 'Ticket Mahal <tickets@ticketmahal.ae>';
   const seatList = Array.isArray(seats) && seats.length > 0 ? seats.join(', ') : 'Assigned at check-in';
+  const registrationMethod = booking.user_id ? 'Registered Customer Account' : 'Quick Order / Guest Checkout';
 
   const purchaseIso = booking.purchased_at || booking.confirmed_at || booking.created_at || new Date().toISOString();
   let gstPurchasedAt = '—';
@@ -135,6 +136,10 @@ export async function sendOwnerBookingNotification({ booking, tickets, event, se
           <tr>
             <td style="padding: 8px 0; color: #8F877C;">Mobile Phone:</td>
             <td style="padding: 8px 0;">${booking.customer_phone || '—'}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #8F877C;">Registration Method:</td>
+            <td style="padding: 8px 0;">${registrationMethod}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; color: #8F877C;">Event:</td>
@@ -201,6 +206,7 @@ export async function sendOwnerBookingNotification({ booking, tickets, event, se
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
       headers: {
         'Authorization': `Bearer ${resendApiKey}`,
         'Content-Type': 'application/json'
@@ -208,7 +214,7 @@ export async function sendOwnerBookingNotification({ booking, tickets, event, se
       body: JSON.stringify({
         from: fromAddress,
         to: [ownerEmail],
-        subject: `NEW BOOKING: ${booking.booking_number} — ${event.title || event.event_name} (${booking.quantity} seats)`,
+        subject: `NEW BOOKING${(booking.payment_mode || 'demo') === 'demo' ? ' [DEMO]' : ''}: ${booking.booking_number} — ${event.title || event.event_name} (${booking.quantity} seats)`,
         html: html
       })
     });

@@ -181,6 +181,7 @@ const store = {
   seatHolds: [],
   staff: [],
   emailLogs: [],
+  emailOutbox: [],
   checkIns: [],
   blockedSeats: {},
   events: buildInitialEvents(),
@@ -201,6 +202,7 @@ try {
     if (Array.isArray(parsed.seatHolds)) store.seatHolds = parsed.seatHolds;
     if (Array.isArray(parsed.staff)) store.staff = parsed.staff;
     if (Array.isArray(parsed.emailLogs)) store.emailLogs = parsed.emailLogs;
+    if (Array.isArray(parsed.emailOutbox)) store.emailOutbox = parsed.emailOutbox;
     if (Array.isArray(parsed.checkIns)) store.checkIns = parsed.checkIns;
     if (parsed.blockedSeats && typeof parsed.blockedSeats === 'object' && !Array.isArray(parsed.blockedSeats)) {
       store.blockedSeats = parsed.blockedSeats;
@@ -803,4 +805,58 @@ export function setBlockedSeatsForSession(eventKey, sessionId = 'default', seats
   store.blockedSeats[`${key}__meta`] = { updated_at: new Date().toISOString(), updated_by: actor };
   persistToDisk();
   return cleanSeats;
+}
+
+// --- DURABLE TRANSACTIONAL EMAIL OUTBOX (QA #65) ---
+export function getAllEmailOutboxFromStore() {
+  if (!Array.isArray(store.emailOutbox)) store.emailOutbox = [];
+  return [...store.emailOutbox];
+}
+
+export function getEmailOutboxByIdempotencyKey(idempotencyKey) {
+  if (!idempotencyKey || !Array.isArray(store.emailOutbox)) return null;
+  return store.emailOutbox.find((item) => item.idempotency_key === idempotencyKey) || null;
+}
+
+export function upsertEmailOutboxItemToStore(item) {
+  if (!item?.idempotency_key) return null;
+  if (!Array.isArray(store.emailOutbox)) store.emailOutbox = [];
+  const nowIso = new Date().toISOString();
+  const idx = store.emailOutbox.findIndex((x) => x.idempotency_key === item.idempotency_key);
+  if (idx !== -1) {
+    store.emailOutbox[idx] = {
+      ...store.emailOutbox[idx],
+      ...item,
+      updated_at: nowIso,
+    };
+    persistToDisk();
+    return store.emailOutbox[idx];
+  }
+  const created = {
+    id: item.id || `out-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    created_at: item.created_at || nowIso,
+    updated_at: nowIso,
+    attempt_count: 0,
+    max_attempts: 4,
+    permanent_failure: false,
+    ...item,
+  };
+  store.emailOutbox.unshift(created);
+  if (store.emailOutbox.length > 500) store.emailOutbox.pop();
+  persistToDisk();
+  return created;
+}
+
+export function updateEmailOutboxByProviderId(providerMessageId, patch = {}) {
+  if (!providerMessageId || !Array.isArray(store.emailOutbox)) return null;
+  const nowIso = new Date().toISOString();
+  const idx = store.emailOutbox.findIndex((x) => x.provider_message_id === providerMessageId);
+  if (idx === -1) return null;
+  store.emailOutbox[idx] = {
+    ...store.emailOutbox[idx],
+    ...patch,
+    updated_at: nowIso,
+  };
+  persistToDisk();
+  return store.emailOutbox[idx];
 }

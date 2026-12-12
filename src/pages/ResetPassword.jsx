@@ -2,23 +2,27 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import PasswordField from '../components/auth/PasswordField';
+import PasswordStrengthMeter from '../components/auth/PasswordStrengthMeter';
 import AuthMessage from '../components/auth/AuthMessage';
 import Navbar from '../components/Navbar';
 import { usePageSeo } from '../utils/seoUtils';
+import {
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+  validateStrongPassword,
+} from '../utils/passwordPolicy';
 
 const ResetPassword = () => {
   usePageSeo({ title: 'Reset Password | Ticket Mahal', noindex: true });
-  const { updatePassword, session, loading: authLoading } = useAuth();
+  const { updatePassword, session, user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
-  
+
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
 
-  // If we're fully loaded and there is no session, they shouldn't be here
-  // (unless they just arrived via link, in which case session might take a moment to establish from hash)
   useEffect(() => {
     if (!authLoading && !session) {
       navigate('/');
@@ -33,17 +37,19 @@ const ResetPassword = () => {
       return setError('Passwords do not match.');
     }
 
-    if (password.length < 8) {
-      return setError('Password must be at least 8 characters long.');
+    const pwdCheck = validateStrongPassword(password, {
+      email: user?.email || '',
+      fullName: user?.user_metadata?.full_name || '',
+    });
+    if (!pwdCheck.valid) {
+      return setError(pwdCheck.error);
     }
 
     setLoading(true);
 
     try {
       const { error: updateError } = await updatePassword(password);
-      
       if (updateError) throw updateError;
-      
       setSuccess(true);
     } catch (err) {
       setError(err.message || 'Unable to update password. Please try again.');
@@ -66,7 +72,7 @@ const ResetPassword = () => {
   return (
     <div className="min-h-screen bg-premium-noise flex flex-col selection:bg-ticket-burgundy/30 selection:text-charcoal">
       <Navbar />
-      
+
       <main className="flex-1 flex items-center justify-center px-6 pt-32 pb-24">
         <div className="w-full max-w-[440px] bg-ticket-white border border-ticket-beige rounded-[28px] p-8 shadow-2xl text-center">
           {success ? (
@@ -80,7 +86,7 @@ const ResetPassword = () => {
               <p className="text-sm text-ticket-charcoal/70 mb-8 leading-relaxed">
                 Your password has been successfully updated. You can now use your new password to log in.
               </p>
-              <button 
+              <button
                 onClick={() => navigate('/')}
                 className="w-full bg-ticket-burgundy text-ticket-white font-medium py-3.5 rounded-full shadow-[0_4px_12px_rgba(214,179,123,0.2)] hover:shadow-[0_6px_18px_rgba(214,179,123,0.3)] hover:-translate-y-0.5 transition-all duration-300"
               >
@@ -90,29 +96,42 @@ const ResetPassword = () => {
           ) : (
             <>
               <h1 className="font-playfair text-2xl font-semibold text-ticket-charcoal mb-6">Create New Password</h1>
-              
+
               <div className="text-left">
                 <AuthMessage type="error" message={error} />
-                
+
                 <form onSubmit={handleSubmit} className="space-y-4">
-                  <PasswordField 
-                    label="New Password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete="new-password"
-                  />
-                  
-                  <PasswordField 
+                  <div>
+                    <PasswordField
+                      id="reset-new-password"
+                      label="New Password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      autoComplete="new-password"
+                      minLength={MIN_PASSWORD_LENGTH}
+                      maxLength={MAX_PASSWORD_LENGTH}
+                    />
+                    <PasswordStrengthMeter
+                      password={password}
+                      email={user?.email || ''}
+                      fullName={user?.user_metadata?.full_name || ''}
+                    />
+                  </div>
+
+                  <PasswordField
+                    id="reset-confirm-password"
                     label="Confirm New Password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     autoComplete="new-password"
+                    minLength={MIN_PASSWORD_LENGTH}
+                    maxLength={MAX_PASSWORD_LENGTH}
                   />
 
-                  <button 
-                    type="submit" 
+                  <button
+                    type="submit"
                     disabled={loading}
-                    className="w-full bg-ticket-burgundy text-ticket-white py-3.5 rounded-full font-medium hover:bg-ticket-burgundy/90 transition-colors mt-8 disabled:opacity-70 flex justify-center items-center h-[52px] shadow-[0_4px_12px_rgba(214,179,123,0.2)] hover:shadow-[0_6px_18px_rgba(214,179,123,0.3)] hover:-translate-y-0.5"
+                    className="w-full bg-ticket-burgundy text-ticket-white py-3.5 rounded-full font-medium hover:bg-ticket-burgundy/90 transition-colors mt-8 disabled:opacity-70 flex justify-center items-center h-[52px] shadow-[0_4px_12px_rgba(214,179,123,0.2)] hover:shadow-[0_6px_18px_rgba(214,179,123,0.3)] hover:-translate-y-0.5 cursor-pointer"
                   >
                     {loading ? (
                       <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />

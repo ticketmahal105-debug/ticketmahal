@@ -9,6 +9,9 @@ import {
   getAllTicketsFromStore
 } from '../server/services/persistenceService.js';
 import { resolveVerifiedUserFromReq } from './cart.js';
+import { validateAndNormalizeMobileNumber } from '../src/utils/phoneUtils.js';
+import { normalizeEmailAddress, isValidEmailAddress } from '../src/utils/emailUtils.js';
+import { TERMS_VERSION, TERMS_REQUIRED_ERROR, buildEventPolicySummary } from '../src/utils/policyConfig.js';
 
 // Helper to initialize Supabase client safely server-side
 function getSupabaseClient() {
@@ -44,11 +47,18 @@ export default async function handler(req, res) {
       idempotencyKey: bodyIdemKey = null,
       customerInfo = {},
       redirectUrl,
-      userId
+      userId,
+      termsAccepted = false,
+      termsVersion = null,
+      refundPolicyVersion = null,
+      checkoutType = null
     } = req.body || {};
 
     const guestSessionToken = req.headers?.['x-guest-session-token'] || bodyGuestToken || null;
     const idempotencyKey = req.headers?.['x-idempotency-key'] || bodyIdemKey || null;
+    const resolvedAuthProvider = verifiedUser
+      ? (verifiedUser.app_metadata?.provider || verifiedUser.identities?.[0]?.provider || 'email')
+      : 'guest';
 
     const isDemo = req.query?.action === 'demo' || req.body?.action === 'demo' || req.body?.paymentMode === 'demo';
     if (isDemo) {
@@ -62,9 +72,10 @@ export default async function handler(req, res) {
           ticketTier: ticketTier || ticketType || 'Standard Admission',
           seats,
           customerInfo,
-          userId: verifiedUser?.id || userId || null,
+          userId: verifiedUser?.id || (checkoutType === 'guest' ? null : (userId || null)),
           verifiedUserId: verifiedUser?.id || null,
           verifiedEmail: verifiedUser?.email || null,
+          verifiedAuthProvider: resolvedAuthProvider,
           cartId,
           guestSessionToken,
           idempotencyKey,
@@ -73,7 +84,11 @@ export default async function handler(req, res) {
           paymentStatus: 'demo_paid',
           paymentRef: null,
           promoCode,
-          holdReference
+          holdReference,
+          termsAccepted: termsAccepted === true,
+          termsVersion,
+          refundPolicyVersion,
+          checkoutType: checkoutType || (verifiedUser ? 'registered' : 'guest')
         });
         return res.status(200).json({
           success: true,
@@ -99,6 +114,31 @@ export default async function handler(req, res) {
           error: bookingErr.message || 'Booking request rejected.'
         });
       }
+    }
+
+    // Enforce Terms Acceptance, Valid Email & Normalized UAE/International Mobile on Live N-Genius Path (QA #40, #41, #42)
+    if (termsAccepted !== true) {
+      return res.status(400).json({
+        success: false,
+        code: 'TERMS_NOT_ACCEPTED',
+        error: TERMS_REQUIRED_ERROR
+      });
+    }
+    const cleanCustomerEmail = normalizeEmailAddress(customerInfo?.email || verifiedUser?.email || '');
+    if (!isValidEmailAddress(cleanCustomerEmail)) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_EMAIL',
+        error: 'Please enter a valid email address.'
+      });
+    }
+    const phoneValidation = validateAndNormalizeMobileNumber(customerInfo?.phone || '', { required: true });
+    if (!phoneValidation.valid || !phoneValidation.e164) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_MOBILE_NUMBER',
+        error: phoneValidation.error || 'Please enter a valid mobile number.'
+      });
     }
 
     const apiKey = process.env.NGENIUS_API_KEY || process.env.VITE_NGENIUS_API_KEY;
@@ -169,11 +209,15 @@ export default async function handler(req, res) {
     // Generate unique booking number and merchant order reference
     const bookingNumber = 'TM-' + Math.floor(100000 + Math.random() * 900000);
     const orderRef = `TM-ORD-${bookingNumber}`;
+    const policySummary = buildEventPolicySummary(eventRecord);
+    const nowIso = new Date().toISOString();
 
     // 1. Create a PENDING booking record in Supabase
     const bookingPayload = {
       booking_number: bookingNumber,
-      user_id: userId || null,
+      user_id: verifiedUser?.id || null,
+      checkout_type: verifiedUser ? 'registered' : 'guest',
+      auth_provider: resolvedAuthProvider,
       event_id: eventId || null,
       showtime: showtime || 'Standard Entry',
       quantity: qty,
@@ -184,9 +228,14 @@ export default async function handler(req, res) {
       payment_status: 'pending',
       payment_method: 'N-Genius Payment Gateway (Network International)',
       payment_ref: orderRef,
-      customer_email: customerInfo.email || null,
+      customer_email: cleanCustomerEmail,
+      customer_phone: phoneValidation.e164,
       customer_name: customerInfo.name || null,
-      created_at: new Date().toISOString()
+      terms_accepted: true,
+      terms_accepted_at: nowIso,
+      terms_version: termsVersion || policySummary.termsVersion || TERMS_VERSION,
+      refund_policy_version: refundPolicyVersion || policySummary.refundPolicyVersion,
+      created_at: nowIso
     };
 
     if (supabase) {
@@ -251,7 +300,7 @@ export default async function handler(req, res) {
       },
       language: 'en',
       merchantOrderReference: orderRef,
-      emailAddress: customerInfo.email || 'customer@ticketmahal.ae',
+      emailAddress: cleanCustomerEmail,
       billingAddress: {
         firstName,
         lastName,

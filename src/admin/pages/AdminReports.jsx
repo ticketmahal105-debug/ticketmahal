@@ -21,6 +21,7 @@ const AdminReports = () => {
   const [loading, setLoading] = useState(true);
   const [bookings, setBookings] = useState([]);
   const [tickets, setTickets] = useState([]);
+  const [customers, setCustomers] = useState([]);
   const [activities, setActivities] = useState([]);
   const [events, setEvents] = useState([]);
   const [promoCodes, setPromoCodes] = useState([]);
@@ -35,6 +36,7 @@ const AdminReports = () => {
     try {
       let bList = [];
       let tList = [];
+      let cUsers = [];
       let aList = [];
       let cList = [];
       try {
@@ -45,6 +47,7 @@ const AdminReports = () => {
           if (jsonBookings.success) {
             bList = jsonBookings.bookings || [];
             tList = jsonBookings.tickets || [];
+            cUsers = jsonBookings.customers || [];
             aList = jsonBookings.activities || [];
             cList = jsonBookings.checkIns || [];
           }
@@ -60,6 +63,7 @@ const AdminReports = () => {
 
       setBookings(bList);
       setTickets(tList);
+      setCustomers(cUsers);
       setActivities(aList);
       setCheckIns(cList);
 
@@ -240,7 +244,7 @@ const AdminReports = () => {
     exportTicketMahalFullReport({
       bookings: filteredBookings,
       tickets,
-      customers: [],
+      customers,
       events,
       activities,
       promoCodes,

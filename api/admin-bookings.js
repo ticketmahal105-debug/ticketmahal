@@ -50,6 +50,21 @@ import {
   normalizeStaffRole
 } from '../src/utils/rbacUtils.js';
 import { dummyMovies } from '../src/data/dummyMovies.js';
+import { createClient } from '@supabase/supabase-js';
+import { buildAuthoritativeCustomersAndDiagnostics } from '../server/services/customerDirectoryService.js';
+import { validateStrongPassword } from '../src/utils/passwordPolicy.js';
+import { normalizePhoneForDisplay } from '../src/utils/phoneUtils.js';
+
+function getServiceRoleClient() {
+  const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) return null;
+  try {
+    return createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
+  } catch (_) {
+    return null;
+  }
+}
 
 export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
@@ -124,6 +139,30 @@ export default async function handler(req, res) {
       supabase: auth.supabase,
     });
     return res.status(200).json({ success: true });
+  }
+
+  // 2B. Server-Side Password Policy Check (QA #57 — never stores or logs passwords)
+  if (req.method === 'POST' && (req.query?.action === 'validate_password' || req.body?.action === 'validate_password')) {
+    const rateKey = `pwdcheck:${req.headers?.['x-forwarded-for'] || 'local'}`;
+    const rl = checkRateLimit(rateKey, 40, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return res.status(429).json({ success: false, valid: false, error: 'Too many requests.' });
+    }
+    incrementRateLimit(rateKey, 5 * 60 * 1000);
+    const pwdCheck = validateStrongPassword(req.body?.password, {
+      email: req.body?.email || '',
+      fullName: req.body?.fullName || '',
+    });
+    return res.status(pwdCheck.valid ? 200 : 400).json({
+      success: pwdCheck.valid,
+      valid: pwdCheck.valid,
+      error: pwdCheck.error || null,
+      strength: {
+        label: pwdCheck.strength.label,
+        score: pwdCheck.strength.score,
+        guidance: pwdCheck.strength.guidance,
+      },
+    });
   }
 
   // Resend Delivery Status Webhook (Svix HMAC-SHA256 authenticated)
@@ -233,6 +272,12 @@ export default async function handler(req, res) {
       const cleanEmail = String(payload.email || '').trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         return res.status(400).json({ success: false, error: 'A valid staff email address is required.' });
+      }
+      if (payload.password !== undefined && payload.password !== '') {
+        const pwdRes = validateStrongPassword(payload.password, { email: cleanEmail, fullName: payload.name || '' });
+        if (!pwdRes.valid) {
+          return res.status(400).json({ success: false, code: 'WEAK_PASSWORD', error: pwdRes.error });
+        }
       }
       const nextRole = normalizeStaffRole(payload.role || 'booking_support');
       if (!STAFF_ROLES.includes(nextRole)) {
@@ -552,14 +597,46 @@ export default async function handler(req, res) {
       (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
     );
 
-    // 3. User count from profiles
-    let userCount = 0;
-    if (supabase) {
+    // 3. Authoritative Customer Directory, Distinct Account Counts & Duplicate Diagnostic Audit (QA #40, #41, #56)
+    const serviceClient = getServiceRoleClient();
+    const queryClient = serviceClient || supabase;
+    let profilesList = [];
+    let authUsersList = [];
+    let wishlistRecords = [];
+
+    if (queryClient) {
       try {
-        const { count } = await supabase.from('profiles').select('id', { count: 'exact' });
-        userCount = count || 0;
+        const { data: profRows } = await queryClient.from('profiles').select('*').order('created_at', { ascending: false });
+        if (Array.isArray(profRows)) profilesList = profRows;
+      } catch (_) {}
+      try {
+        const { data: wlRows } = await queryClient.from('wishlists').select('id, user_id, event_id');
+        if (Array.isArray(wlRows)) wishlistRecords = wlRows;
       } catch (_) {}
     }
+    if (serviceClient?.auth?.admin?.listUsers) {
+      try {
+        const { data: auData } = await serviceClient.auth.admin.listUsers({ page: 1, perPage: 1000 });
+        if (Array.isArray(auData?.users)) authUsersList = auData.users;
+      } catch (_) {}
+    }
+
+    const normalizedBookings = allBookings.map((b) => {
+      const dispPhone = normalizePhoneForDisplay(b.customer_phone || b.profiles?.phone || '');
+      return {
+        ...b,
+        customer_phone: dispPhone === '—' ? null : dispPhone,
+      };
+    });
+
+    const directory = buildAuthoritativeCustomersAndDiagnostics({
+      profiles: profilesList,
+      authUsers: authUsersList,
+      bookings: normalizedBookings,
+      tickets: allTickets,
+      wishlistRecords,
+    });
+    const userCount = directory.registeredUsersCount;
 
     // 4. Real Stats Calculation
     const realPaidBookings = allBookings.filter(b => 
@@ -642,8 +719,10 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       success: true,
-      bookings: allBookings,
+      bookings: normalizedBookings,
       tickets: allTickets,
+      customers: directory.customers,
+      duplicateReport: directory.duplicateReport,
       activities: activities,
       emailLogs: getAllEmailLogsFromStore(),
       emailOutbox: getAllEmailOutboxFromStore(),
@@ -652,10 +731,11 @@ export default async function handler(req, res) {
       reservations,
       stats: {
         revenue: totalRealRevenue,
-        bookings: allBookings.length,
+        bookings: normalizedBookings.length,
         demoBookings: demoBookings.length,
         tickets: totalTicketsSold,
         users: userCount,
+        guestContacts: directory.guestContactsCount,
         activeReservations: reservations.activeCartsCount,
         expiredReservations: reservations.expiredCartsCount,
         reservedSeatsCount: reservations.reservedSeatsCount

@@ -3,9 +3,16 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Lock, Check } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import PasswordField from '../auth/PasswordField';
+import PasswordStrengthMeter from '../auth/PasswordStrengthMeter';
+import {
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+  validateStrongPassword,
+} from '../../utils/passwordPolicy';
 
 const ChangePasswordModal = ({ isOpen, onClose }) => {
-  const { updatePassword } = useAuth();
+  const { updatePassword, user } = useAuth();
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -16,10 +23,15 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
     e.preventDefault();
     setError(null);
 
-    if (newPassword.length < 8) {
-      setError('Password must be at least 8 characters long.');
+    const pwdCheck = validateStrongPassword(newPassword, {
+      email: user?.email || '',
+      fullName: user?.user_metadata?.full_name || '',
+    });
+    if (!pwdCheck.valid) {
+      setError(pwdCheck.error);
       return;
     }
+
     if (newPassword !== confirmPassword) {
       setError('Passwords do not match.');
       return;
@@ -29,7 +41,7 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
     try {
       const { error: updateError } = await updatePassword(newPassword);
       if (updateError) throw updateError;
-      
+
       setSuccess(true);
       setTimeout(() => {
         handleClose();
@@ -64,6 +76,9 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
             className="absolute inset-0 bg-ticket-charcoal/40 backdrop-blur-sm"
           />
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="change-password-title"
             initial={{ opacity: 0, scale: 0.95, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
@@ -71,21 +86,26 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
           >
             <button
               onClick={handleClose}
-              className="absolute top-6 right-6 text-ticket-charcoal/40 hover:text-ticket-charcoal transition-colors bg-white/50 p-2 rounded-full hover:bg-white"
+              aria-label="Close change password modal"
+              className="absolute top-6 right-6 text-ticket-charcoal/40 hover:text-ticket-charcoal transition-colors bg-white/50 p-2 rounded-full hover:bg-white cursor-pointer"
             >
               <X size={18} />
             </button>
 
-            <div className="text-center mb-8">
+            <div className="text-center mb-6">
               <div className="w-12 h-12 bg-ticket-white rounded-full flex items-center justify-center mx-auto mb-4 border border-ticket-beige/40 shadow-sm">
                 <Lock className="text-ticket-burgundy" size={20} />
               </div>
-              <h2 className="font-playfair text-2xl font-semibold text-ticket-charcoal">Change Password</h2>
-              <p className="text-sm text-ticket-charcoal/60 mt-2">Enter a new secure password for your account.</p>
+              <h2 id="change-password-title" className="font-playfair text-2xl font-semibold text-ticket-charcoal">
+                Change Password
+              </h2>
+              <p className="text-sm text-ticket-charcoal/60 mt-2">
+                Use at least {MIN_PASSWORD_LENGTH} characters to keep your account protected.
+              </p>
             </div>
 
             {success ? (
-              <motion.div 
+              <motion.div
                 initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
                 className="flex flex-col items-center justify-center py-6 text-center"
@@ -99,31 +119,36 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-ticket-charcoal/60 uppercase tracking-wider mb-1.5 ml-1">New Password</label>
-                  <input
-                    type="password"
+                  <PasswordField
+                    id="change-new-password"
+                    label="New Password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    required
-                    className="w-full px-4 py-3 rounded-2xl bg-ticket-white border border-ticket-beige/80 text-sm font-medium outline-none focus:border-ticket-gold focus:ring-1 focus:ring-ticket-gold/30 transition-all placeholder:text-ticket-charcoal/30"
-                    placeholder="Min. 8 characters"
+                    autoComplete="new-password"
+                    minLength={MIN_PASSWORD_LENGTH}
+                    maxLength={MAX_PASSWORD_LENGTH}
+                    placeholder="Min. 12 characters"
                   />
-                </div>
-                
-                <div>
-                  <label className="block text-xs font-semibold text-ticket-charcoal/60 uppercase tracking-wider mb-1.5 ml-1">Confirm New Password</label>
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    required
-                    className="w-full px-4 py-3 rounded-2xl bg-ticket-white border border-ticket-beige/80 text-sm font-medium outline-none focus:border-ticket-gold focus:ring-1 focus:ring-ticket-gold/30 transition-all placeholder:text-ticket-charcoal/30"
-                    placeholder="Repeat password"
+                  <PasswordStrengthMeter
+                    password={newPassword}
+                    email={user?.email || ''}
+                    fullName={user?.user_metadata?.full_name || ''}
                   />
                 </div>
 
+                <PasswordField
+                  id="change-confirm-password"
+                  label="Confirm New Password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  autoComplete="new-password"
+                  minLength={MIN_PASSWORD_LENGTH}
+                  maxLength={MAX_PASSWORD_LENGTH}
+                  placeholder="Repeat password"
+                />
+
                 {error && (
-                  <p className="text-sm text-red-500 bg-red-50 p-3 rounded-xl border border-red-100 text-center">
+                  <p className="text-sm text-red-600 bg-red-50 p-3 rounded-xl border border-red-200 text-center">
                     {error}
                   </p>
                 )}
@@ -131,7 +156,7 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full mt-6 bg-ticket-charcoal text-ticket-white font-medium py-3.5 rounded-2xl hover:bg-ticket-charcoal/90 hover:shadow-lg transition-all duration-300 disabled:opacity-50 flex items-center justify-center"
+                  className="w-full mt-6 bg-ticket-charcoal text-ticket-white font-medium py-3.5 rounded-2xl hover:bg-ticket-charcoal/90 hover:shadow-lg transition-all duration-300 disabled:opacity-50 flex items-center justify-center cursor-pointer"
                 >
                   {loading ? (
                     <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />

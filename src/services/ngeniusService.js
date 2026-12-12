@@ -36,6 +36,10 @@ export const createDemoBooking = async ({
   userId,
   idempotencyKey,
   promoCode,
+  termsAccepted = false,
+  termsVersion = null,
+  refundPolicyVersion = null,
+  checkoutType = null,
   accessToken = null
 }) => {
   try {
@@ -60,7 +64,11 @@ export const createDemoBooking = async ({
         customerInfo,
         userId,
         idempotencyKey,
-        promoCode
+        promoCode,
+        termsAccepted: Boolean(termsAccepted),
+        termsVersion,
+        refundPolicyVersion,
+        checkoutType
       })
     });
 
@@ -81,7 +89,7 @@ export const createDemoBooking = async ({
  * 
  * @param {Object} details - { eventId, showtime, ticketQuantity, customerInfo, returnUrl, userId }
  */
-export const createNGeniusOrder = async ({ eventId, showtime, ticketQuantity, customerInfo, returnUrl, userId }) => {
+export const createNGeniusOrder = async ({ eventId, showtime, ticketQuantity, customerInfo, returnUrl, userId, termsAccepted = false, termsVersion = null, refundPolicyVersion = null }) => {
   try {
     const response = await fetch('/api/create-ngenius-order', {
       method: 'POST',
@@ -94,7 +102,10 @@ export const createNGeniusOrder = async ({ eventId, showtime, ticketQuantity, cu
         ticketQuantity,
         customerInfo,
         redirectUrl: returnUrl,
-        userId
+        userId,
+        termsAccepted: Boolean(termsAccepted),
+        termsVersion,
+        refundPolicyVersion
       })
     });
 

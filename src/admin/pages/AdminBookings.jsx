@@ -11,6 +11,7 @@ import { formatAed } from '../../utils/pricingUtils';
 import { adminFetch } from '../../utils/adminApi';
 import { useAuth } from '../../hooks/useAuth';
 import { hasPermission } from '../../utils/rbacUtils';
+import { normalizePhoneForDisplay } from '../../utils/phoneUtils';
 
 const PAGE_SIZE = 20;
 
@@ -22,6 +23,7 @@ const AdminBookings = () => {
 
   const [bookings, setBookings] = useState([]);
   const [allTickets, setAllTickets] = useState([]);
+  const [allCustomers, setAllCustomers] = useState([]);
   const [allActivities, setAllActivities] = useState([]);
   const [checkIns, setCheckIns] = useState([]);
   const [eventsList, setEventsList] = useState([]);
@@ -62,6 +64,7 @@ const AdminBookings = () => {
     if (!error) {
       setBookings(data || []);
       setAllTickets(meta?.tickets || []);
+      setAllCustomers(meta?.customers || []);
       setAllActivities(meta?.activities || []);
       setCheckIns(meta?.checkIns || []);
     }
@@ -80,7 +83,7 @@ const AdminBookings = () => {
           });
         }
       }
-    } catch (_) {}
+    } catch (_) { }
     setLoading(false);
   };
 
@@ -144,7 +147,7 @@ const AdminBookings = () => {
               : statusFilter === 'cancel_requests'
                 ? b.cancellation_status === 'requested' && b.booking_status !== 'cancelled'
                 : b.booking_status?.toLowerCase() === statusFilter.toLowerCase() ||
-                  b.payment_status?.toLowerCase() === statusFilter.toLowerCase();
+                b.payment_status?.toLowerCase() === statusFilter.toLowerCase();
       if (!matchesStatus) return false;
 
       if (eventFilter !== 'all' && b.event_id !== eventFilter && b.events?.id !== eventFilter) {
@@ -215,7 +218,7 @@ const AdminBookings = () => {
     exportTicketMahalFullReport({
       bookings: filteredBookings,
       tickets: filteredTickets,
-      customers: [],
+      customers: allCustomers,
       events: eventsList,
       activities: allActivities,
       checkIns,
@@ -240,11 +243,10 @@ const AdminBookings = () => {
           <button
             type="button"
             onClick={() => setViewMode(viewMode === 'bookings' ? 'reservations' : 'bookings')}
-            className={`px-4 py-2.5 border font-bold rounded-2xl text-xs uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
-              viewMode === 'reservations'
+            className={`px-4 py-2.5 border font-bold rounded-2xl text-xs uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${viewMode === 'reservations'
                 ? 'bg-ticket-burgundy text-white border-ticket-burgundy'
                 : 'bg-white text-ticket-charcoal border-ticket-beige hover:border-ticket-burgundy'
-            }`}
+              }`}
           >
             <Clock size={15} />
             <span>
@@ -346,13 +348,12 @@ const AdminBookings = () => {
                         {c.seats?.length > 0 ? c.seats.join(', ') : `${c.quantity} ticket(s)`}
                       </td>
                       <td className="px-6 py-3.5 uppercase font-bold">
-                        <span className={`px-2.5 py-1 rounded-full border ${
-                          c.status === 'active'
+                        <span className={`px-2.5 py-1 rounded-full border ${c.status === 'active'
                             ? 'bg-amber-50 text-amber-800 border-amber-200'
                             : c.status === 'completed'
                               ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               : 'bg-neutral-100 text-neutral-600 border-neutral-200'
-                        }`}>
+                          }`}>
                           {c.status}{c.status === 'active' ? ` (${Math.ceil(c.remaining_seconds / 60)}m)` : ''}
                         </span>
                       </td>
@@ -421,11 +422,10 @@ const AdminBookings = () => {
                     key={tab.id}
                     type="button"
                     onClick={() => setStatusFilter(tab.id)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider border whitespace-nowrap transition-all ${
-                      statusFilter === tab.id
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider border whitespace-nowrap transition-all ${statusFilter === tab.id
                         ? 'bg-ticket-burgundy text-white border-ticket-burgundy shadow-sm'
                         : 'bg-ticket-white text-ticket-charcoal/60 border-ticket-beige/60 hover:bg-ticket-ivory'
-                    }`}
+                      }`}
                   >
                     {tab.label}
                   </button>
@@ -519,9 +519,24 @@ const AdminBookings = () => {
                             {b.customer_name || `${b.profiles?.first_name || ''} ${b.profiles?.last_name || ''}`.trim() || 'Valued Guest'}
                           </div>
                           <div className="text-ticket-charcoal/55">{b.customer_email || b.profiles?.email || '—'}</div>
-                          {(b.customer_phone || b.profiles?.phone) && (
-                            <div className="text-[11px] font-mono text-ticket-charcoal/45">{b.customer_phone || b.profiles?.phone}</div>
+                          {normalizePhoneForDisplay(b.customer_phone || b.profiles?.phone) !== '—' && (
+                            <div className="text-[11px] font-mono text-ticket-charcoal/55">{normalizePhoneForDisplay(b.customer_phone || b.profiles?.phone)}</div>
                           )}
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border ${b.checkout_type === 'guest' || !b.user_id
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              }`}>
+                              {b.checkout_type === 'guest' || !b.user_id
+                                ? 'Guest Checkout'
+                                : `Registered (${b.auth_provider || 'Email'})`}
+                            </span>
+                            {b.terms_accepted === true && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-ticket-ivory text-ticket-charcoal/70 border border-ticket-beige">
+                                Terms v{b.terms_version || '2026-11-v1'}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-5 py-4 whitespace-nowrap align-middle">
                           <div className="font-medium text-ticket-charcoal">{b.events?.event_name || 'Ticket Mahal Event'}</div>

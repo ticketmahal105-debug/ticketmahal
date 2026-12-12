@@ -38,12 +38,19 @@ import {
 import { formatGstDate, formatGstTime, formatGstDateTime, GST_TIMEZONE } from '../../src/utils/dateUtils.js';
 import { enqueueAndDispatchConfirmationEmail, processDueEmailOutbox } from './emailOutboxService.js';
 import { resolveProductionAssetUrl } from '../../src/utils/cancellationUtils.js';
+import { validateAndNormalizeMobileNumber } from '../../src/utils/phoneUtils.js';
+import { normalizeEmailAddress, isValidEmailAddress } from '../../src/utils/emailUtils.js';
+import {
+  TERMS_VERSION,
+  REFUND_POLICY_VERSION,
+  TERMS_REQUIRED_ERROR,
+  buildEventPolicySummary
+} from '../../src/utils/policyConfig.js';
 
 function cleanValidEmail(raw) {
-  const s = String(raw || '').trim();
-  if (!s || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return null;
-  const lower = s.toLowerCase();
-  if (lower === 'guest@ticketmahal.ae' || lower === 'anonymous' || lower === 'noreply@example.com') return null;
+  const s = normalizeEmailAddress(String(raw || ''));
+  if (!isValidEmailAddress(s)) return null;
+  if (s === 'guest@ticketmahal.ae' || s === 'anonymous' || s === 'noreply@example.com') return null;
   return s;
 }
 
@@ -500,6 +507,7 @@ export async function fulfillConfirmedOrder({
   userId = null,
   verifiedUserId = null,
   verifiedEmail = null,
+  verifiedAuthProvider = null,
   cartId = null,
   guestSessionToken = null,
   idempotencyKey = null,
@@ -508,10 +516,22 @@ export async function fulfillConfirmedOrder({
   paymentStatus = 'demo_paid',
   paymentRef = null,
   promoCode = null,
-  holdReference = null
+  holdReference = null,
+  termsAccepted = false,
+  termsVersion = null,
+  refundPolicyVersion = null,
+  checkoutType = null
 }) {
   const supabase = getSupabaseClient();
   const appBaseUrl = (process.env.APP_URL || 'https://ticketmahal.com').replace(/\/+$/, '');
+
+  // Mandatory Terms & Conditions Acceptance Server Enforcement (QA #42)
+  if (termsAccepted !== true) {
+    const err = new Error(TERMS_REQUIRED_ERROR);
+    err.statusCode = 400;
+    err.code = 'TERMS_NOT_ACCEPTED';
+    throw err;
+  }
 
   // 0A. Idempotency replay protection (by idempotencyKey)
   if (idempotencyKey) {
@@ -762,6 +782,29 @@ export async function fulfillConfirmedOrder({
       cleanValidEmail(verifiedEmail) ||
       null;
 
+    if (!resolvedCustomerEmail) {
+      const err = new Error('Please enter a valid email address.');
+      err.statusCode = 400;
+      err.code = 'INVALID_EMAIL';
+      throw err;
+    }
+
+    const rawPhoneCandidate = String(customerInfo?.phone || validatedCart?.customer_phone || '').trim();
+    const phoneValidation = validateAndNormalizeMobileNumber(rawPhoneCandidate, { required: true });
+    if (!phoneValidation.valid || !phoneValidation.e164 || phoneValidation.e164 === '+971500000000') {
+      const err = new Error(phoneValidation.error || 'Please enter a valid mobile number.');
+      err.statusCode = 400;
+      err.code = 'INVALID_MOBILE_NUMBER';
+      throw err;
+    }
+    const resolvedCustomerPhone = phoneValidation.e164;
+    const effectiveUserId = verifiedUserId || (checkoutType === 'guest' ? null : (userId || validatedCart?.user_id || null));
+    const resolvedCheckoutType = effectiveUserId ? 'registered' : 'guest';
+    const resolvedAuthProvider = effectiveUserId ? (verifiedAuthProvider || 'email') : 'guest';
+    const eventPolicySummary = buildEventPolicySummary(eventRecord);
+    const recordedTermsVersion = String(termsVersion || eventPolicySummary.termsVersion || TERMS_VERSION).slice(0, 64);
+    const recordedRefundVersion = String(refundPolicyVersion || eventPolicySummary.refundPolicyVersion || REFUND_POLICY_VERSION).slice(0, 64);
+
     if (pricing.appliedPromo) {
       await recordConfirmedPromoRedemption({
         code: pricing.appliedPromo,
@@ -789,7 +832,9 @@ export async function fulfillConfirmedOrder({
       access_token: guestAccessToken,
       access_token_hash: guestTokenHash,
       access_token_expires_at: accessExpiresIso,
-      user_id: verifiedUserId || userId || validatedCart?.user_id || null,
+      user_id: effectiveUserId,
+      checkout_type: resolvedCheckoutType,
+      auth_provider: resolvedAuthProvider,
       event_id: eventRecord.id || authoritativeEventId,
       showtime: effectiveShowtime,
       quantity: qty,
@@ -818,7 +863,11 @@ export async function fulfillConfirmedOrder({
       payment_ref: assignedPaymentRef,
       customer_name: customerInfo.name || validatedCart?.customer_name || 'Valued Guest',
       customer_email: resolvedCustomerEmail,
-      customer_phone: customerInfo.phone || validatedCart?.customer_phone || null,
+      customer_phone: resolvedCustomerPhone,
+      terms_accepted: true,
+      terms_accepted_at: nowIso,
+      terms_version: recordedTermsVersion,
+      refund_policy_version: recordedRefundVersion,
       confirmation_email_status: 'pending',
       confirmation_email_attempts: 0,
       purchased_at: nowIso,
@@ -851,6 +900,12 @@ export async function fulfillConfirmedOrder({
             timezone,
             cart_id,
             idempotency_key,
+            terms_accepted,
+            terms_accepted_at,
+            terms_version,
+            refund_policy_version,
+            checkout_type,
+            auth_provider,
             ...cleanRecord
           } = bookingRecord;
           const { data: retryData } = await supabase.from('bookings').insert([cleanRecord]).select().single();
@@ -877,7 +932,7 @@ export async function fulfillConfirmedOrder({
         ticket_number: ticketId,
         booking_id: insertedBooking.id || insertedBooking.booking_number,
         booking_reference: bookingNumber,
-        user_id: userId || null,
+        user_id: effectiveUserId,
         event_id: eventRecord.id || eventId,
         ticket_type: lineItem?.categoryName || primaryCatName,
         seat: seatId,

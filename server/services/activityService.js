@@ -1,6 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { recordActivityToStore } from './persistenceService.js';
 import { formatAed } from '../../src/utils/pricingUtils.js';
+import { normalizePhoneForDisplay } from '../../src/utils/phoneUtils.js';
+import { formatGstDateTime } from '../../src/utils/dateUtils.js';
 
 function getSupabaseClient() {
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -84,7 +86,14 @@ export async function sendOwnerBookingNotification({ booking, tickets, event, se
 
   const fromAddress = process.env.RESEND_FROM_EMAIL || process.env.FROM_EMAIL || 'Ticket Mahal <tickets@ticketmahal.ae>';
   const seatList = Array.isArray(seats) && seats.length > 0 ? seats.join(', ') : 'Assigned at check-in';
-  const registrationMethod = booking.user_id ? 'Registered Customer Account' : 'Quick Order / Guest Checkout';
+  const registrationMethod =
+    booking.checkout_type === 'guest' || !booking.user_id
+      ? 'Quick Order / Guest Checkout'
+      : `Registered Customer Account (${booking.auth_provider || 'Email'})`;
+  const normalizedPhone = normalizePhoneForDisplay(booking.customer_phone || '');
+  const termsSummary = booking.terms_accepted
+    ? `Accepted (${booking.terms_accepted_at ? formatGstDateTime(booking.terms_accepted_at) : 'Confirmed'} · v${booking.terms_version || '2026-11-v1'})`
+    : 'Not Recorded';
 
   const purchaseIso = booking.purchased_at || booking.confirmed_at || booking.created_at || new Date().toISOString();
   let gstPurchasedAt = '—';
@@ -135,11 +144,15 @@ export async function sendOwnerBookingNotification({ booking, tickets, event, se
           </tr>
           <tr>
             <td style="padding: 8px 0; color: #8F877C;">Mobile Phone:</td>
-            <td style="padding: 8px 0;">${booking.customer_phone || '—'}</td>
+            <td style="padding: 8px 0; font-family: monospace;">${normalizedPhone}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; color: #8F877C;">Registration Method:</td>
             <td style="padding: 8px 0;">${registrationMethod}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #8F877C;">Terms &amp; Policy Consent:</td>
+            <td style="padding: 8px 0; font-size: 12px;">${termsSummary}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; color: #8F877C;">Event:</td>

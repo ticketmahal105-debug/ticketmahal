@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import AuthMessage from './AuthMessage';
 import { ArrowLeft } from 'lucide-react';
+import { normalizeEmailAddress, isValidEmailAddress } from '../../utils/emailUtils';
 
 const ForgotPasswordForm = ({ onBack }) => {
   const { resetPassword } = useAuth();
@@ -14,9 +15,8 @@ const ForgotPasswordForm = ({ onBack }) => {
     e.preventDefault();
     setError('');
 
-    const normalizedEmail = (email || '').trim();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(normalizedEmail)) {
+    const normalizedEmail = normalizeEmailAddress(email);
+    if (!isValidEmailAddress(normalizedEmail)) {
       return setError('Please enter a valid email address.');
     }
 

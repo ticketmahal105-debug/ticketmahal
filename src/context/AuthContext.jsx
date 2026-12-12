@@ -10,6 +10,8 @@ import {
   evaluateSessionActivityState,
 } from '../utils/sessionTimeoutUtils';
 import { isSafeRelativeRedirectPath } from '../utils/cancellationUtils';
+import { normalizeEmailAddress } from '../utils/emailUtils';
+import { validateAndNormalizeMobileNumber } from '../utils/phoneUtils';
 
 export const AuthContext = createContext({
   user: null,
@@ -89,6 +91,32 @@ export const AuthProvider = ({ children }) => {
     } catch (_) {}
     try {
       localStorage.setItem('tm_auth_sync_ping', JSON.stringify({ type, ts: Date.now(), ...extra }));
+    } catch (_) {}
+  }, []);
+
+  const syncAuthenticatedProfile = useCallback(async (authUser) => {
+    if (!authUser?.id) return;
+    const normalizedEmail = normalizeEmailAddress(authUser.email || '');
+    if (!normalizedEmail) return;
+    const meta = authUser.user_metadata || {};
+    const rawFull = String(meta.full_name || meta.name || '').trim();
+    const parts = rawFull.split(/\s+/).filter(Boolean);
+    const firstName = String(meta.first_name || parts[0] || '').trim();
+    const lastName = String(meta.last_name || parts.slice(1).join(' ') || '').trim();
+    const phoneCheck = validateAndNormalizeMobileNumber(meta.phone || authUser.phone || '', { required: false });
+    const normalizedPhone = phoneCheck.valid && phoneCheck.e164 ? phoneCheck.e164 : null;
+
+    try {
+      // Idempotent upsert keyed strictly on authenticated user UUID — never creates duplicate rows or modifies role/status
+      const payload = {
+        id: authUser.id,
+        email: normalizedEmail,
+        ...(firstName ? { first_name: firstName } : {}),
+        ...(lastName ? { last_name: lastName } : {}),
+        ...(normalizedPhone ? { phone: normalizedPhone } : {}),
+        updated_at: new Date().toISOString(),
+      };
+      await supabase.from('profiles').upsert(payload, { onConflict: 'id' });
     } catch (_) {}
   }, []);
 
@@ -271,6 +299,7 @@ export const AuthProvider = ({ children }) => {
           setSessionExpired({ isOpen: false, returnPath: '/' });
           setSessionWarning({ isOpen: false, remainingSeconds: 0, isValidating: false });
           broadcastAuthSync('ACTIVITY', { userId: nextSession.user.id, activityTs: now });
+          syncAuthenticatedProfile(nextSession.user);
         }
 
         setSession(nextSession);
@@ -440,8 +469,13 @@ export const AuthProvider = ({ children }) => {
     }
   }, [user?.id, expireAndSignOut, broadcastAuthSync]);
 
-  const signUp = async (email, password, metadata) => {
-    const normalizedEmail = (email || '').trim();
+  const signUp = async (email, password, metadata = {}) => {
+    const normalizedEmail = normalizeEmailAddress(email);
+    const phoneRes = metadata?.phone ? validateAndNormalizeMobileNumber(metadata.phone, { required: false }) : null;
+    const cleanMetadata = {
+      ...metadata,
+      ...(phoneRes?.valid && phoneRes.e164 ? { phone: phoneRes.e164 } : {}),
+    };
     const isLocalhost =
       typeof window !== 'undefined' &&
       (window.location.hostname === 'localhost' ||
@@ -456,14 +490,14 @@ export const AuthProvider = ({ children }) => {
       email: normalizedEmail,
       password,
       options: {
-        data: metadata,
+        data: cleanMetadata,
         emailRedirectTo,
       },
     });
   };
 
   const signIn = async (email, password) => {
-    const normalizedEmail = (email || '').trim();
+    const normalizedEmail = normalizeEmailAddress(email);
     return await supabase.auth.signInWithPassword({
       email: normalizedEmail,
       password,
@@ -494,7 +528,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const resetPassword = async (email, redirectTo) => {
-    const normalizedEmail = (email || '').trim();
+    const normalizedEmail = normalizeEmailAddress(email);
     fetch('/api/admin-bookings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

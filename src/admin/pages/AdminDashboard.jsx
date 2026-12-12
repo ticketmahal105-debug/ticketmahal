@@ -23,6 +23,7 @@ const AdminDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [rawBookings, setRawBookings] = useState([]);
+  const [customersList, setCustomersList] = useState([]);
   const [activities, setActivities] = useState([]);
 
   useEffect(() => {
@@ -43,6 +44,9 @@ const AdminDashboard = () => {
         if (serverData?.success) {
           list = serverData.bookings || [];
           acts = serverData.activities || [];
+          if (Array.isArray(serverData.customers)) {
+            setCustomersList(serverData.customers);
+          }
           if (serverData.stats) {
             setStats(serverData.stats);
           }
@@ -119,7 +123,7 @@ const AdminDashboard = () => {
       exportTicketMahalFullReport({
         bookings: rawBookings,
         tickets: allTickets,
-        customers: [],
+        customers: customersList,
         events: allEvents || [],
         activities: activities,
         wishlistAnalytics: wishlistStats

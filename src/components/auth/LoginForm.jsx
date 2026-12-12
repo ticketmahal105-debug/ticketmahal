@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import PasswordField from './PasswordField';
 import AuthMessage from './AuthMessage';
+import { normalizeEmailAddress, isValidEmailAddress } from '../../utils/emailUtils';
 
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_MS = 5 * 60 * 1000;
@@ -46,8 +47,8 @@ const LoginForm = ({ onSwitchToSignup, onSwitchToForgot, onSuccess }) => {
       return;
     }
 
-    const normalizedEmail = (email || '').trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    const normalizedEmail = normalizeEmailAddress(email);
+    if (!isValidEmailAddress(normalizedEmail)) {
       setError('Please enter a valid email address.');
       return;
     }

@@ -1,5 +1,7 @@
 import * as XLSX from 'xlsx';
 import { formatGstDate, formatGstTime, formatGstDateTime } from './dateUtils.js';
+import { normalizePhoneForDisplay } from './phoneUtils.js';
+import { normalizeEmailAddress } from './emailUtils.js';
 
 /**
  * Neutralizes spreadsheet/CSV formula injection (=, +, -, @, tab, CR) on customer-supplied text.
@@ -7,6 +9,10 @@ import { formatGstDate, formatGstTime, formatGstDateTime } from './dateUtils.js'
 export function sanitizeSpreadsheetText(value) {
   if (value === null || value === undefined) return '';
   const str = String(value);
+  // Preserve valid E.164 international phone numbers (+971501234567) while neutralizing formula prefixes
+  if (/^\+[1-9]\d{6,14}$/.test(str)) {
+    return str;
+  }
   if (/^[=+\-@\t\r]/.test(str)) {
     return `'${str}`;
   }
@@ -87,7 +93,9 @@ function mapBookingToRow(b) {
     'Booking Reference': b.booking_number,
     'Customer Name': b.customer_name || `${b.profiles?.first_name || ''} ${b.profiles?.last_name || ''}`.trim() || 'Valued Guest',
     'Email': b.customer_email || b.profiles?.email || '—',
-    'Mobile': b.customer_phone || b.profiles?.phone || '—',
+    'Mobile': normalizePhoneForDisplay(b.customer_phone || b.profiles?.phone),
+    'Checkout Type': b.checkout_type === 'guest' || !b.user_id ? 'Guest Checkout' : 'Registered Account',
+    'Auth Method': b.checkout_type === 'guest' || !b.user_id ? 'Guest' : (b.auth_provider || b.profiles?.app_metadata?.provider || 'Email'),
     'Event': b.events?.event_name || b.events?.title || b.event_name || 'Ticket Mahal Event',
     'Event Date': b.events?.event_date || '—',
     'Ticket Category': b.ticket_category || b.ticket_type || 'Standard',
@@ -106,6 +114,10 @@ function mapBookingToRow(b) {
     'Payment Status': b.payment_status || 'demo_paid',
     'Booking Status': b.booking_status || 'confirmed',
     'Refund Status': b.refund_status || 'not_requested',
+    'Terms Accepted': b.terms_accepted === true ? 'Yes' : 'Historical (Not Recorded)',
+    'Terms Accepted At (GST)': b.terms_accepted_at ? formatGstDateTime(b.terms_accepted_at) : '—',
+    'Terms Version': b.terms_version || '—',
+    'Refund Policy Version': b.refund_policy_version || '—',
     'Confirmation Email Status': b.last_email_delivery_status || b.confirmation_email_status || b.last_email_status || 'pending',
     'Email Sent At (GST)': b.confirmation_email_sent_at ? formatGstDateTime(b.confirmation_email_sent_at) : (b.last_email_sent_at ? formatGstDateTime(b.last_email_sent_at) : '—'),
     'Email Delivered At (GST)': b.confirmation_email_delivered_at ? formatGstDateTime(b.confirmation_email_delivered_at) : '—',
@@ -181,18 +193,24 @@ export function exportTicketMahalFullReport({
     'Tickets'
   );
 
-  // 3. CUSTOMERS WORKSHEET
+  // 3. CUSTOMERS WORKSHEET (Strictly separates registered accounts vs guest contacts & never exposes passwords)
   const customerList = customers && customers.length > 0
     ? customers
     : Array.from(
         dedupBookings.reduce((acc, b) => {
-          const email = (b.customer_email || b.profiles?.email || '').toLowerCase();
+          const email = normalizeEmailAddress(b.customer_email || b.profiles?.email || '');
           if (!email) return acc;
-          const prev = acc.get(email) || {
+          const isRegistered = Boolean(b.user_id && b.checkout_type !== 'guest');
+          const key = isRegistered ? `uid:${b.user_id}` : `guest:${email}`;
+          const prev = acc.get(key) || {
+            id: isRegistered ? b.user_id : `guest-${email}`,
             name: b.customer_name || `${b.profiles?.first_name || ''} ${b.profiles?.last_name || ''}`.trim() || 'Guest',
             email,
-            phone: b.customer_phone || b.profiles?.phone || '—',
-            signup_method: b.user_id ? 'Registered' : 'Quick Order / Guest',
+            phone: normalizePhoneForDisplay(b.customer_phone || b.profiles?.phone),
+            signup_method: isRegistered ? (b.auth_provider || 'Email/Password') : 'Guest Checkout',
+            account_type: isRegistered ? 'Registered' : 'Quick Order / Guest',
+            account_status: isRegistered ? 'Active' : 'Guest Contact',
+            email_verified: isRegistered ? 'Verified / Auth' : 'Not Registered',
             created_at: b.created_at,
             bookings_count: 0,
             tickets_count: 0,
@@ -201,17 +219,20 @@ export function exportTicketMahalFullReport({
           prev.bookings_count += 1;
           prev.tickets_count += Number(b.quantity || b.ticket_quantity || 1);
           if (b.booking_status !== 'cancelled') prev.total_paid += Number(b.total_amount || 0);
-          acc.set(email, prev);
+          acc.set(key, prev);
           return acc;
         }, new Map()).values()
       );
   const customersData = customerList.map((c, idx) => ({
     'Customer ID': c.id || `CUST-${idx + 1}`,
     'Name': c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Valued Guest',
-    'Email': c.email || '—',
-    'Mobile': c.phone || '—',
-    'Signup Method': c.signup_method || c.account_type || 'Email / Guest',
-    'Registration Date': c.created_at || c.joined_date ? formatGstDateTime(c.created_at || c.joined_date) : '—',
+    'Email': normalizeEmailAddress(c.email || '') || '—',
+    'Mobile': normalizePhoneForDisplay(c.phone),
+    'Account Type': c.account_type || (c.user_id ? 'Registered' : 'Quick Order / Guest'),
+    'Registration / Auth Method': c.signup_method || c.auth_providers || 'Guest Checkout',
+    'Account Status': c.account_status || (c.user_id ? 'Active' : 'Guest Contact'),
+    'Email Verification': typeof c.email_verified === 'boolean' ? (c.email_verified ? 'Verified' : 'Pending Verification') : (c.email_verified || '—'),
+    'Registered Date & Time (GST)': c.created_at || c.joined_date ? formatGstDateTime(c.created_at || c.joined_date) : '—',
     'Bookings Count': c.bookings_count ?? 1,
     'Tickets Count': c.tickets_count ?? 1,
     'Total Paid (AED)': round2(c.total_paid ?? c.total_spend ?? 0),

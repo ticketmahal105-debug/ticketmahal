@@ -12,6 +12,7 @@ import { adminFetch } from '../../utils/adminApi';
 import { useAuth } from '../../hooks/useAuth';
 import { hasPermission, isSuperAdminRole } from '../../utils/rbacUtils';
 import { PRODUCTION_ORIGIN } from '../../utils/shareUtils';
+import { normalizePhoneForDisplay } from '../../utils/phoneUtils';
 
 const AdminBookingDetails = () => {
   const { bookingNumber } = useParams();
@@ -413,12 +414,25 @@ const AdminBookingDetails = () => {
                 {booking.customer_name || `${booking.profiles?.first_name || ''} ${booking.profiles?.last_name || ''}`.trim() || 'Guest Customer'}
               </h3>
               <p className="text-sm text-ticket-charcoal/70">{recipientEmail}</p>
-              {booking.customer_phone && (
-                <p className="text-xs text-ticket-charcoal/60 mt-1 font-mono">Mobile: {booking.customer_phone}</p>
+              {normalizePhoneForDisplay(booking.customer_phone || booking.profiles?.phone) !== '—' && (
+                <p className="text-xs text-ticket-charcoal/60 mt-1 font-mono">
+                  Mobile: {normalizePhoneForDisplay(booking.customer_phone || booking.profiles?.phone)}
+                </p>
               )}
-              <p className="text-xs text-ticket-charcoal/50 mt-2">
-                Registration: {booking.user_id ? 'Registered Account' : 'Quick Order / Guest'}
-              </p>
+              <div className="text-xs text-ticket-charcoal/65 mt-2 space-y-1">
+                <p>
+                  <strong>Checkout Mode:</strong>{' '}
+                  {booking.checkout_type === 'guest' || !booking.user_id
+                    ? 'Quick Order / Guest Checkout'
+                    : `Registered Account (${booking.auth_provider || 'Email/Password'})`}
+                </p>
+                <p>
+                  <strong>Terms &amp; Policy Consent:</strong>{' '}
+                  {booking.terms_accepted === true
+                    ? `Accepted (${booking.terms_accepted_at ? formatGstDateTime(booking.terms_accepted_at) : 'Recorded'} · Terms ${booking.terms_version || '2026-11-v1'} / Refund ${booking.refund_policy_version || '2026-11-v1'})`
+                    : 'Not Recorded (Historical Booking)'}
+                </p>
+              </div>
             </div>
           </div>
 

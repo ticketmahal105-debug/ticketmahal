@@ -4,12 +4,14 @@ import {
   Receipt, Ticket, X, Eye, UserPlus, Power
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { formatGstDateTime } from '../../utils/dateUtils';
+import { formatGstDate, formatGstDateTime } from '../../utils/dateUtils';
 import { formatAed } from '../../utils/pricingUtils';
 import { adminFetch } from '../../utils/adminApi';
 import { getAdminEvents } from '../../services/eventsService';
 import { useAuth } from '../../hooks/useAuth';
 import { hasPermission, ROLE_LABELS } from '../../utils/rbacUtils';
+import { normalizePhoneForDisplay } from '../../utils/phoneUtils';
+import { normalizeEmailAddress } from '../../utils/emailUtils';
 
 const AdminUsers = () => {
   const { staffProfile } = useAuth();
@@ -18,6 +20,8 @@ const AdminUsers = () => {
 
   const [activeTab, setActiveTab] = useState('customers'); // 'customers' | 'staff' | 'audit'
   const [users, setUsers] = useState([]);
+  const [duplicateReport, setDuplicateReport] = useState(null);
+  const [showDuplicateAudit, setShowDuplicateAudit] = useState(false);
   const [staffMembers, setStaffMembers] = useState([]);
   const [eventsList, setEventsList] = useState([]);
   const [bookings, setBookings] = useState([]);
@@ -64,6 +68,8 @@ const AdminUsers = () => {
       let allTickets = [];
       let allActivities = [];
       let staffList = [];
+      let serverCustomers = [];
+      let diagReport = null;
 
       try {
         const res = await adminFetch('/api/admin-bookings');
@@ -74,6 +80,8 @@ const AdminUsers = () => {
           allTickets = json.tickets || [];
           allActivities = json.activities || [];
           staffList = json.staffMembers || [];
+          serverCustomers = Array.isArray(json.customers) ? json.customers : [];
+          diagReport = json.duplicateReport || null;
         }
       } catch (_) {}
 
@@ -81,23 +89,29 @@ const AdminUsers = () => {
       setTickets(allTickets);
       setActivities(allActivities);
       setStaffMembers(staffList);
+      setDuplicateReport(diagReport);
 
-      // 3. Build unified customer list (Registered + Quick Order / Guests)
+      if (serverCustomers.length > 0) {
+        setUsers(serverCustomers);
+        return;
+      }
+
+      // Safe fallback when only local profile/bookings are loaded (never counts repeat bookings as duplicate accounts)
       const customerMap = new Map();
 
-      // Add registered profiles
       profiles.forEach(p => {
-        const email = (p.email || '').toLowerCase().trim();
+        const email = normalizeEmailAddress(p.email || '');
         if (!email) return;
 
-        const userBookings = allBookings.filter(b => 
-          b.user_id === p.id || 
-          (b.customer_email && b.customer_email.toLowerCase() === email) ||
-          (b.profiles?.email && b.profiles.email.toLowerCase() === email)
+        const userBookings = allBookings.filter(b =>
+          b.user_id === p.id ||
+          (b.checkout_type !== 'guest' &&
+            ((b.customer_email && normalizeEmailAddress(b.customer_email) === email) ||
+            (b.profiles?.email && normalizeEmailAddress(b.profiles.email) === email)))
         );
 
-        const userTickets = allTickets.filter(t => 
-          t.user_id === p.id || 
+        const userTickets = allTickets.filter(t =>
+          t.user_id === p.id ||
           userBookings.some(b => b.booking_number === t.booking_reference || b.id === t.booking_id)
         );
 
@@ -107,16 +121,20 @@ const AdminUsers = () => {
 
         const lastBooking = userBookings.length > 0 ? userBookings[0].created_at : null;
 
-        customerMap.set(email, {
+        customerMap.set(`uid:${p.id}`, {
           id: p.id,
+          is_registered: true,
           name: `${p.first_name || ''} ${p.last_name || ''}`.trim() || email.split('@')[0],
           first_name: p.first_name || '',
           last_name: p.last_name || '',
-          email: p.email,
-          phone: p.phone || '—',
+          email,
+          phone: normalizePhoneForDisplay(p.phone),
           account_type: p.role === 'admin' ? 'Admin' : (p.app_metadata?.provider === 'google' ? 'Google' : 'Registered'),
-          signup_method: p.app_metadata?.provider || 'Email',
-          joined_date: p.created_at || '—',
+          signup_method: p.app_metadata?.provider || 'Email/Password',
+          email_verified: Boolean(p.email_verified),
+          account_status: p.is_disabled || p.status === 'disabled' ? 'Disabled' : 'Active',
+          joined_date: p.created_at || null,
+          created_at: p.created_at || null,
           bookings_count: userBookings.length,
           tickets_count: userTickets.length,
           total_spend: totalSpend,
@@ -126,18 +144,17 @@ const AdminUsers = () => {
         });
       });
 
-      // Add guest customers from bookings who are not registered
       allBookings.forEach(b => {
-        const email = (b.customer_email || b.profiles?.email || '').toLowerCase().trim();
+        const email = normalizeEmailAddress(b.customer_email || b.profiles?.email || '');
         if (!email) return;
-
-        if (!customerMap.has(email)) {
-          const guestBookings = allBookings.filter(item => 
-            (item.customer_email && item.customer_email.toLowerCase() === email) ||
-            (item.profiles?.email && item.profiles.email.toLowerCase() === email)
+        const guestKey = `guest:${email}`;
+        if (!customerMap.has(guestKey) && !Array.from(customerMap.values()).some((c) => c.email === email)) {
+          const guestBookings = allBookings.filter(item =>
+            !item.user_id &&
+            normalizeEmailAddress(item.customer_email || item.profiles?.email || '') === email
           );
 
-          const guestTickets = allTickets.filter(t => 
+          const guestTickets = allTickets.filter(t =>
             guestBookings.some(gb => gb.booking_number === t.booking_reference || gb.id === t.booking_id)
           );
 
@@ -145,16 +162,20 @@ const AdminUsers = () => {
             .filter(gb => gb.booking_status === 'confirmed' || gb.payment_status === 'paid' || gb.payment_status === 'demo_paid')
             .reduce((sum, gb) => sum + Number(gb.total_amount || 0), 0);
 
-          customerMap.set(email, {
-            id: `guest-${b.booking_number}`,
+          customerMap.set(guestKey, {
+            id: `guest-${email}`,
+            is_registered: false,
             name: b.customer_name || 'Guest Customer',
             first_name: (b.customer_name || 'Guest').split(' ')[0],
             last_name: (b.customer_name || '').split(' ').slice(1).join(' '),
-            email: email,
-            phone: b.customer_phone || '—',
+            email,
+            phone: normalizePhoneForDisplay(b.customer_phone),
             account_type: 'Quick Order / Guest',
             signup_method: 'Guest Checkout',
-            joined_date: b.created_at || new Date().toISOString(),
+            email_verified: false,
+            account_status: 'Guest Contact',
+            joined_date: b.created_at || null,
+            created_at: b.created_at || null,
             bookings_count: guestBookings.length,
             tickets_count: guestTickets.length,
             total_spend: totalSpend,
@@ -394,6 +415,54 @@ const AdminUsers = () => {
       ) : (
         <>
 
+      {/* Duplicate Email Audit Banner (QA #56) */}
+      {duplicateReport && (
+        <div className={`p-4 rounded-2xl border text-xs flex flex-col gap-3 ${
+          duplicateReport.duplicateGroupCount > 0
+            ? 'bg-amber-50 border-amber-300 text-amber-950'
+            : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+        }`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold">
+              {duplicateReport.duplicateGroupCount > 0 ? <ShieldAlert size={16} /> : <ShieldCheck size={16} />}
+              <span>
+                Duplicate Account Diagnostic Audit ({duplicateReport.totalRegisteredUsersInspected} registered profile(s) inspected · {duplicateReport.duplicateGroupCount} duplicate email group(s) detected)
+              </span>
+            </div>
+            {duplicateReport.duplicateGroupCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowDuplicateAudit((s) => !s)}
+                className="px-3 py-1 rounded-full bg-white border border-amber-300 font-bold text-amber-900 cursor-pointer"
+              >
+                {showDuplicateAudit ? 'Hide Details' : 'Inspect Suspected Duplicates'}
+              </button>
+            )}
+          </div>
+          {showDuplicateAudit && duplicateReport.suspectedDuplicates?.length > 0 && (
+            <div className="space-y-2 border-t border-amber-200 pt-2">
+              {duplicateReport.suspectedDuplicates.map((grp) => (
+                <div key={grp.normalizedEmail} className="p-3 bg-white rounded-xl border border-amber-200 space-y-1.5">
+                  <div className="font-bold">
+                    Email: <span className="font-mono">{grp.normalizedEmail}</span> ({grp.uniqueUserIdCount} unique IDs, {grp.profileCount} profiles)
+                  </div>
+                  <p className="text-[11px] text-amber-900">{grp.recommendation}</p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {grp.records.map((rec, i) => (
+                      <div key={rec.authUserId || rec.profileId || i} className="p-2 rounded-lg bg-ticket-ivory text-[11px] font-mono">
+                        <div>UID: {rec.authUserId || rec.profileId}</div>
+                        <div>Providers: {rec.providers} · Registered: {rec.registeredAt ? formatGstDateTime(rec.registeredAt) : '—'}</div>
+                        <div>Bookings: {rec.bookingsCount} · Tickets: {rec.ticketsCount} · Wishlist: {rec.wishlistCount}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Filter panel */}
       <div className="flex flex-col md:flex-row gap-4 justify-between items-center bg-ticket-white p-4 border border-ticket-beige/60 rounded-3xl shadow-sm">
         <div className="relative w-full md:max-w-md">
@@ -445,17 +514,18 @@ const AdminUsers = () => {
                 <tr className="border-b border-ticket-beige/40 bg-ticket-ivory/30 text-ticket-charcoal/50 text-xs font-semibold uppercase tracking-wider">
                   <th className="px-6 py-4 whitespace-nowrap">Customer</th>
                   <th className="px-6 py-4 whitespace-nowrap">Contact</th>
-                  <th className="px-6 py-4 whitespace-nowrap">Account Type</th>
+                  <th className="px-6 py-4 whitespace-nowrap">Account &amp; Auth Method</th>
+                  <th className="px-6 py-4 whitespace-nowrap">Status &amp; Verification</th>
+                  <th className="px-6 py-4 whitespace-nowrap">Registered (GST)</th>
                   <th className="px-6 py-4 whitespace-nowrap text-center">Bookings</th>
                   <th className="px-6 py-4 whitespace-nowrap text-center">Tickets</th>
                   <th className="px-6 py-4 whitespace-nowrap text-right">Total Spend</th>
-                  <th className="px-6 py-4 whitespace-nowrap">Last Activity</th>
                   <th className="px-6 py-4 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-beige/25">
                 {filteredUsers.map((u) => (
-                  <tr key={u.email} className="hover:bg-ivory/10 transition-colors">
+                  <tr key={u.id || u.email} className="hover:bg-ivory/10 transition-colors">
                     <td className="px-6 py-4 font-semibold text-ticket-charcoal text-sm whitespace-nowrap align-middle">
                       <div className="font-semibold text-ticket-charcoal font-playfair text-base">
                         {u.name}
@@ -469,10 +539,10 @@ const AdminUsers = () => {
                         <Mail size={13} className="text-ticket-burgundy shrink-0" />
                         <span>{u.email}</span>
                       </div>
-                      {u.phone && u.phone !== '—' && (
-                        <div className="flex items-center gap-2 text-xs text-ticket-charcoal/50 mt-1">
+                      {normalizePhoneForDisplay(u.phone) !== '—' && (
+                        <div className="flex items-center gap-2 text-xs text-ticket-charcoal/60 mt-1 font-mono">
                           <Phone size={11} className="text-ticket-burgundy shrink-0" />
-                          <span>{u.phone}</span>
+                          <span>{normalizePhoneForDisplay(u.phone)}</span>
                         </div>
                       )}
                     </td>
@@ -488,6 +558,24 @@ const AdminUsers = () => {
                       }`}>
                         {u.account_type}
                       </span>
+                      <div className="text-[11px] text-ticket-charcoal/55 mt-1">
+                        {u.signup_method || u.auth_providers || '—'}
+                      </div>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap align-middle text-xs">
+                      <div className={`font-semibold ${u.account_status === 'Disabled' ? 'text-red-600' : 'text-ticket-charcoal'}`}>
+                        {u.account_status || (u.is_registered ? 'Active' : 'Guest Contact')}
+                      </div>
+                      <div className="text-[11px] text-ticket-charcoal/55">
+                        {u.is_registered
+                          ? (u.email_verified ? 'Email Verified' : 'Pending Verification')
+                          : 'Guest Purchase'}
+                      </div>
+                    </td>
+                    <td className="px-6 py-4 text-xs font-mono text-ticket-charcoal/60 whitespace-nowrap align-middle">
+                      {(u.created_at || u.joined_date) && u.joined_date !== '—'
+                        ? formatGstDateTime(u.created_at || u.joined_date)
+                        : '—'}
                     </td>
                     <td className="px-6 py-4 text-sm font-semibold font-mono text-ticket-charcoal text-center whitespace-nowrap align-middle">
                       {u.bookings_count}
@@ -497,9 +585,6 @@ const AdminUsers = () => {
                     </td>
                     <td className="px-6 py-4 text-sm font-bold text-ticket-charcoal font-mono text-right whitespace-nowrap align-middle">
                       AED {u.total_spend.toLocaleString()}
-                    </td>
-                    <td className="px-6 py-4 text-xs text-ticket-charcoal/50 whitespace-nowrap align-middle">
-                      {u.last_booking ? formatGstDate(u.last_booking) : '—'}
                     </td>
                     <td className="px-6 py-4 text-right whitespace-nowrap align-middle">
                       <button

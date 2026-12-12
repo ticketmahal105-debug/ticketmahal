@@ -34,6 +34,8 @@ import {
   matchTicketCategory,
   toFils
 } from '../../src/utils/pricingUtils.js';
+import { validateAndNormalizeMobileNumber } from '../../src/utils/phoneUtils.js';
+import { normalizeEmailAddress, isValidEmailAddress } from '../../src/utils/emailUtils.js';
 
 export const CART_RESERVATION_MS = 10 * 60 * 1000;
 export const MAX_TICKETS_PER_CART = 8;
@@ -1032,9 +1034,25 @@ export async function updateCartCustomerInfo({ cartId, customerInfo = {}, guestS
     return { statusCode: 410, ...exp };
   }
 
-  cart.customer_name = customerInfo.name ?? cart.customer_name;
-  cart.customer_email = customerInfo.email ?? cart.customer_email;
-  cart.customer_phone = customerInfo.phone ?? cart.customer_phone;
+  if (customerInfo.email !== undefined && String(customerInfo.email).trim() !== '') {
+    const normEmail = normalizeEmailAddress(customerInfo.email);
+    if (!isValidEmailAddress(normEmail)) {
+      return { statusCode: 400, success: false, code: 'INVALID_EMAIL', error: 'Please enter a valid email address.' };
+    }
+    cart.customer_email = normEmail;
+  }
+
+  if (customerInfo.phone !== undefined && String(customerInfo.phone).trim() !== '') {
+    const phoneCheck = validateAndNormalizeMobileNumber(customerInfo.phone, { required: true });
+    if (!phoneCheck.valid || !phoneCheck.e164) {
+      return { statusCode: 400, success: false, code: 'INVALID_MOBILE_NUMBER', error: phoneCheck.error || 'Please enter a valid mobile number.' };
+    }
+    cart.customer_phone = phoneCheck.e164;
+  }
+
+  if (customerInfo.name !== undefined && String(customerInfo.name).trim() !== '') {
+    cart.customer_name = String(customerInfo.name).trim();
+  }
   saveCartToStore(cart);
 
   const summary = await buildValidatedCartSummary(cart, eventRecord, { nowMs: now });

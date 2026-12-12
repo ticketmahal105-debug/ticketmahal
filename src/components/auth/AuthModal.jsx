@@ -185,7 +185,10 @@ const AuthModal = ({ isOpen, onClose, initialStep = 'select' }) => {
                 <h3 id="auth-modal-title" className="font-playfair text-2xl font-semibold text-ticket-charcoal text-center mb-6">
                   Create Account
                 </h3>
-                <SignupForm onSwitchToLogin={() => setStep('login')} />
+                <SignupForm
+                  onSwitchToLogin={() => setStep('login')}
+                  onSwitchToForgot={() => setStep('forgot')}
+                />
               </motion.div>
             )}
 

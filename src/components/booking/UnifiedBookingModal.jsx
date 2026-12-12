@@ -2,8 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, Check, Clock, AlertTriangle, ShieldCheck,
-  User, Mail, Phone, ArrowLeft, Calendar, MapPin,
-  Download, CheckCircle2, Edit3, Trash2, Plus, Minus, Send, Loader2, ExternalLink
+  User, Mail, ArrowLeft, Calendar, MapPin,
+  Download, CheckCircle2, Edit3, Trash2, Plus, Minus, Send, Loader2, ExternalLink, FileText, Info
 } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -25,6 +25,19 @@ import { CONTACT_CONFIG } from '../../config/contactConfig';
 import { buildSeatRowsForEvent, calculateOrderTotals, formatAed, toFils } from '../../utils/pricingUtils';
 import { evaluateEventAvailability } from '../../utils/availabilityUtils';
 import { formatGstDate, formatGstTime } from '../../utils/dateUtils';
+import PhoneNumberInput from '../common/PhoneNumberInput';
+import PasswordField from '../auth/PasswordField';
+import PasswordStrengthMeter from '../auth/PasswordStrengthMeter';
+import AuthModal from '../auth/AuthModal';
+import { validateAndNormalizeMobileNumber, normalizePhoneForDisplay } from '../../utils/phoneUtils';
+import { normalizeEmailAddress, isValidEmailAddress } from '../../utils/emailUtils';
+import { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH, validateStrongPassword } from '../../utils/passwordPolicy';
+import {
+  TERMS_CHECKBOX_TEXT,
+  TERMS_REQUIRED_ERROR,
+  DEMO_PAYMENT_NOTICE,
+  buildEventPolicySummary,
+} from '../../utils/policyConfig';
 
 export default function UnifiedBookingModal({
   isOpen,
@@ -70,15 +83,35 @@ export default function UnifiedBookingModal({
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   // Customer Identification State
-  const [idMethod, setIdMethod] = useState('quick'); // 'quick' | 'google' | 'login'
+  const [idMethod, setIdMethod] = useState('quick'); // 'quick' | 'signin' | 'register'
   const [customerInfo, setCustomerInfo] = useState({
+    firstName: '',
+    lastName: '',
     name: '',
     email: '',
+    confirmEmail: '',
     phone: ''
   });
-  const [loginForm, setLoginForm] = useState({ email: '', password: '', isSignUp: false });
+  const [loginForm, setLoginForm] = useState({
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    password: '',
+    confirmPassword: '',
+    agreeAccountTerms: false
+  });
   const [authError, setAuthError] = useState(null);
+  const [authDuplicatePrompt, setAuthDuplicatePrompt] = useState(false);
+  const [authInfoNotice, setAuthInfoNotice] = useState(null);
   const [authLoading, setAuthLoading] = useState(false);
+
+  // Terms Acceptance & Policy Viewer State (QA #42 & #43)
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsError, setTermsError] = useState(null);
+  const [policySheet, setPolicySheet] = useState(null); // 'refund' | 'terms' | null
+  const [postPurchaseAuthModalOpen, setPostPurchaseAuthModalOpen] = useState(false);
+  const termsCheckboxRef = useRef(null);
 
   // Booking Execution State
   const [isProcessingBooking, setIsProcessingBooking] = useState(false);
@@ -108,21 +141,45 @@ export default function UnifiedBookingModal({
   const heldUntil = isActiveCartForThisEvent ? cart.expiresAt : null;
   const secondsRemaining = isActiveCartForThisEvent ? cartRemainingSeconds : 0;
 
-  // Prepopulate customer info from signed-in user or persisted Quick Order info
+  // Prepopulate customer info from signed-in user or persisted Quick Order info (never fabricate fake phone numbers)
   useEffect(() => {
     if (user) {
-      setCustomerInfo((prev) => ({
-        name: user.user_metadata?.first_name
-          ? `${user.user_metadata.first_name} ${user.user_metadata.last_name || ''}`.trim()
-          : (prev.name || user.email?.split('@')[0] || ''),
-        email: user.email || prev.email || '',
-        phone: user.user_metadata?.phone || prev.phone || '+971500000000'
-      }));
+      const metaFirst = String(user.user_metadata?.first_name || '').trim();
+      const metaLast = String(user.user_metadata?.last_name || '').trim();
+      const metaFull = String(user.user_metadata?.full_name || '').trim();
+      const derivedFirst = metaFirst || (metaFull ? metaFull.split(/\s+/)[0] : '') || '';
+      const derivedLast = metaLast || (metaFull ? metaFull.split(/\s+/).slice(1).join(' ') : '') || '';
+      const cleanUserPhone = normalizePhoneForDisplay(user.user_metadata?.phone || '');
+      const userPhone = cleanUserPhone === '—' ? '' : cleanUserPhone;
+      const cleanEmail = normalizeEmailAddress(user.email || '');
+
+      setCustomerInfo((prev) => {
+        const nextFirst = prev.firstName || derivedFirst;
+        const nextLast = prev.lastName || derivedLast;
+        const nextName = prev.name || `${nextFirst} ${nextLast}`.trim() || cleanEmail.split('@')[0] || '';
+        const nextPhone = prev.phone || userPhone || '';
+        return {
+          firstName: nextFirst,
+          lastName: nextLast,
+          name: nextName,
+          email: cleanEmail || prev.email || '',
+          confirmEmail: cleanEmail || prev.confirmEmail || '',
+          phone: nextPhone
+        };
+      });
     } else if (cart?.customerInfo && (cart.customerInfo.email || cart.customerInfo.name)) {
+      const fullName = String(cart.customerInfo.name || '').trim();
+      const nameParts = fullName.split(/\s+/).filter(Boolean);
+      const cleanCartPhone = normalizePhoneForDisplay(cart.customerInfo.phone || '');
+      const cartPhone = cleanCartPhone === '—' ? '' : cleanCartPhone;
+      const cleanCartEmail = normalizeEmailAddress(cart.customerInfo.email || '');
       setCustomerInfo((prev) => ({
-        name: prev.name || cart.customerInfo.name || '',
-        email: prev.email || cart.customerInfo.email || '',
-        phone: prev.phone || cart.customerInfo.phone || ''
+        firstName: prev.firstName || nameParts[0] || '',
+        lastName: prev.lastName || nameParts.slice(1).join(' ') || '',
+        name: prev.name || fullName || '',
+        email: prev.email || cleanCartEmail || '',
+        confirmEmail: prev.confirmEmail || cleanCartEmail || '',
+        phone: prev.phone || cartPhone || ''
       }));
     }
   }, [user, cart?.customerInfo]);
@@ -134,6 +191,12 @@ export default function UnifiedBookingModal({
     setSeatConflictError(null);
     setConfirmedBookingData(null);
     setConfirmClearOpen(false);
+    setTermsAccepted(false);
+    setTermsError(null);
+    setPolicySheet(null);
+    setAuthError(null);
+    setAuthDuplicatePrompt(false);
+    setAuthInfoNotice(null);
 
     if (isActiveCartForThisEvent) {
       setSelectedSeats(cart.seats || []);
@@ -143,12 +206,25 @@ export default function UnifiedBookingModal({
       });
       setGaQuantities(restoredGa);
 
+      const userPhoneCheck = user
+        ? validateAndNormalizeMobileNumber(user.user_metadata?.phone || '', { required: false })
+        : { valid: false };
+      const cartPhoneCheck = validateAndNormalizeMobileNumber(cart.customerInfo?.phone || '', { required: false });
+      const hasValidUserPhone = Boolean(user && userPhoneCheck.valid && userPhoneCheck.e164 && (user.user_metadata?.first_name || user.user_metadata?.full_name));
+      const hasValidGuestContact = Boolean(
+        cart.customerInfo?.email &&
+        isValidEmailAddress(cart.customerInfo.email) &&
+        cart.customerInfo?.name &&
+        cartPhoneCheck.valid &&
+        cartPhoneCheck.e164
+      );
+
       if (initialMode === 'select') {
         setStep('SEAT_SELECTION');
       } else if (
-        initialMode === 'checkout' ||
-        (user && customerInfo.email && customerInfo.phone) ||
-        (cart.customerInfo?.email && cart.customerInfo?.phone && cart.customerInfo?.name)
+        (initialMode === 'checkout' && (hasValidUserPhone || hasValidGuestContact)) ||
+        hasValidUserPhone ||
+        hasValidGuestContact
       ) {
         setStep('ORDER_SUMMARY');
         notifyCheckoutStartedApi().catch(() => {});
@@ -362,8 +438,9 @@ export default function UnifiedBookingModal({
 
     setLoadingSeats(false);
 
+    const activePhoneCheck = validateAndNormalizeMobileNumber(customerInfo.phone, { required: false });
     if (res && res.success && res.cart) {
-      if (user && customerInfo.email && customerInfo.phone) {
+      if (user && customerInfo.email && activePhoneCheck.valid && activePhoneCheck.e164 && customerInfo.name?.trim()) {
         setStep('ORDER_SUMMARY');
         notifyCheckoutStartedApi().catch(() => {});
       } else {
@@ -385,15 +462,47 @@ export default function UnifiedBookingModal({
     }
   };
 
-  // Quick Order submit (persists contact details onto active cart)
+  // Quick Order submit (genuine guest checkout — persists normalized contact details onto active cart without requiring account/password)
   const handleQuickOrderSubmit = async (e) => {
     e.preventDefault();
-    if (!customerInfo.email || !customerInfo.name || !customerInfo.phone) {
-      setAuthError('Please fill in your name, email, and mobile number.');
+    setAuthError(null);
+    setAuthDuplicatePrompt(false);
+
+    const firstName = String(customerInfo.firstName || '').trim();
+    const lastName = String(customerInfo.lastName || '').trim();
+    if (!firstName || !lastName) {
+      setAuthError('Please enter both your First Name and Last Name.');
       return;
     }
-    setAuthError(null);
-    await updateCustomerInfo(customerInfo);
+
+    const normalizedEmail = normalizeEmailAddress(customerInfo.email);
+    const normalizedConfirmEmail = normalizeEmailAddress(customerInfo.confirmEmail);
+    if (!isValidEmailAddress(normalizedEmail)) {
+      setAuthError('Please enter a valid email address.');
+      return;
+    }
+    if (normalizedEmail !== normalizedConfirmEmail) {
+      setAuthError('Email addresses do not match. Please confirm your email address.');
+      return;
+    }
+
+    const phoneCheck = validateAndNormalizeMobileNumber(customerInfo.phone, { required: true });
+    if (!phoneCheck.valid || !phoneCheck.e164) {
+      setAuthError(phoneCheck.error || 'Please enter a valid mobile number.');
+      return;
+    }
+
+    const normalizedInfo = {
+      firstName,
+      lastName,
+      name: `${firstName} ${lastName}`.trim(),
+      email: normalizedEmail,
+      confirmEmail: normalizedEmail,
+      phone: phoneCheck.e164,
+      checkoutType: 'guest'
+    };
+    setCustomerInfo(normalizedInfo);
+    await updateCustomerInfo(normalizedInfo);
     setStep('ORDER_SUMMARY');
     notifyCheckoutStartedApi().catch(() => {});
   };
@@ -402,6 +511,7 @@ export default function UnifiedBookingModal({
   const handleGoogleAuth = async () => {
     setAuthLoading(true);
     setAuthError(null);
+    setAuthDuplicatePrompt(false);
     const checkoutReturnPath = `/events/${movie.slug || movie.id}?checkout=1`;
     saveAuthReturnPath(checkoutReturnPath);
     try {
@@ -421,33 +531,60 @@ export default function UnifiedBookingModal({
   // Complete profile handler for authenticated users missing mobile / first name
   const handleCompleteProfileSubmit = async (e) => {
     e.preventDefault();
-    if (!customerInfo.name?.trim() || !customerInfo.phone?.trim()) {
-      setAuthError('Please provide your First Name and Mobile Number.');
+    setAuthError(null);
+
+    const firstName = String(customerInfo.firstName || '').trim();
+    const lastName = String(customerInfo.lastName || '').trim();
+    if (!firstName || !lastName) {
+      setAuthError('Please provide your First Name and Last Name.');
       return;
     }
+
+    const phoneCheck = validateAndNormalizeMobileNumber(customerInfo.phone, { required: true });
+    if (!phoneCheck.valid || !phoneCheck.e164) {
+      setAuthError(phoneCheck.error || 'Please enter a valid mobile number.');
+      return;
+    }
+
     setAuthLoading(true);
-    setAuthError(null);
     try {
+      const fullName = `${firstName} ${lastName}`.trim();
+      const normalizedEmail = normalizeEmailAddress(user?.email || customerInfo.email || '');
       if (user) {
-        const firstName = customerInfo.name.trim().split(' ')[0];
         await supabase.auth.updateUser({
           data: {
             first_name: firstName,
-            full_name: customerInfo.name.trim(),
-            phone: customerInfo.phone.trim()
+            last_name: lastName,
+            full_name: fullName,
+            phone: phoneCheck.e164
           }
         });
         try {
-          await supabase.from('profiles').upsert({
-            id: user.id,
-            first_name: firstName,
-            phone: customerInfo.phone.trim(),
-            email: user.email,
-            updated_at: new Date().toISOString()
-          });
+          await supabase.from('profiles').upsert(
+            {
+              id: user.id,
+              first_name: firstName,
+              last_name: lastName,
+              phone: phoneCheck.e164,
+              email: normalizedEmail,
+              updated_at: new Date().toISOString()
+            },
+            { onConflict: 'id' }
+          );
         } catch (_) {}
       }
-      await updateCustomerInfo(customerInfo);
+      const nextInfo = {
+        ...customerInfo,
+        firstName,
+        lastName,
+        name: fullName,
+        email: normalizedEmail,
+        confirmEmail: normalizedEmail,
+        phone: phoneCheck.e164,
+        checkoutType: 'registered'
+      };
+      setCustomerInfo(nextInfo);
+      await updateCustomerInfo(nextInfo);
       setStep('ORDER_SUMMARY');
       notifyCheckoutStartedApi().catch(() => {});
     } catch (err) {
@@ -457,75 +594,182 @@ export default function UnifiedBookingModal({
     }
   };
 
-  // Supabase Email Login / Sign Up with Cart Transfer
-  const handleEmailAuth = async (e) => {
+  // Supabase Email Sign In during Checkout (preserves 10-min seat hold & existing user accounts)
+  const handleCheckoutSignIn = async (e) => {
     e.preventDefault();
     setAuthLoading(true);
     setAuthError(null);
+    setAuthDuplicatePrompt(false);
+    setAuthInfoNotice(null);
 
-    const normalizedEmail = (loginForm.email || '').trim();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(normalizedEmail)) {
+    const normalizedEmail = normalizeEmailAddress(loginForm.email);
+    if (!isValidEmailAddress(normalizedEmail)) {
       setAuthError('Please enter a valid email address.');
       setAuthLoading(false);
       return;
     }
 
-    if (!loginForm.password || loginForm.password.length < 6) {
-      setAuthError('Password must be at least 6 characters.');
+    if (!loginForm.password) {
+      setAuthError('Please enter your password.');
       setAuthLoading(false);
       return;
     }
 
     try {
-      if (loginForm.isSignUp) {
-        const { error } = await supabase.auth.signUp({
-          email: normalizedEmail,
-          password: loginForm.password
-        });
-        if (error) {
-          const msg = (error.message || '').toLowerCase();
-          if (msg.includes('already registered') || msg.includes('already exists')) {
-            throw new Error('This email is already registered. Please sign in or use Forgot Password.');
-          }
-          throw error;
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password: loginForm.password
+      });
+      if (error) {
+        const msg = (error.message || '').toLowerCase();
+        if (msg.includes('not confirmed')) {
+          throw new Error('Please verify your email address before signing in.');
         }
-        const nextInfo = {
-          ...customerInfo,
-          email: normalizedEmail,
-          name: customerInfo.name || normalizedEmail.split('@')[0]
-        };
-        setCustomerInfo(nextInfo);
-        await updateCustomerInfo(nextInfo);
-        setStep('ORDER_SUMMARY');
-        notifyCheckoutStartedApi().catch(() => {});
-      } else {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email: normalizedEmail,
-          password: loginForm.password
-        });
-        if (error) {
-          const msg = (error.message || '').toLowerCase();
-          if (msg.includes('invalid') || msg.includes('credentials') || msg.includes('grant') || error.status === 400) {
-            throw new Error('Incorrect email or password. Please check your details and try again.');
-          } else if (msg.includes('not confirmed')) {
-            throw new Error('Please verify your email before signing in.');
-          }
-          throw new Error('Incorrect email or password. Please check your details and try again.');
-        }
-        const nextInfo = {
-          ...customerInfo,
-          email: data.user.email,
-          name: data.user.user_metadata?.first_name || customerInfo.name || data.user.email.split('@')[0],
-          phone: data.user.user_metadata?.phone || customerInfo.phone || ''
-        };
-        setCustomerInfo(nextInfo);
-        await updateCustomerInfo(nextInfo);
+        throw new Error('Incorrect email or password. Please check your details and try again.');
+      }
+
+      const meta = data.user.user_metadata || {};
+      const userFirst = String(meta.first_name || '').trim() || customerInfo.firstName || data.user.email.split('@')[0];
+      const userLast = String(meta.last_name || '').trim() || customerInfo.lastName || '';
+      const rawPhone = normalizePhoneForDisplay(meta.phone || '');
+      const validPhoneCheck = validateAndNormalizeMobileNumber(rawPhone === '—' ? '' : rawPhone, { required: false });
+
+      const nextInfo = {
+        firstName: userFirst,
+        lastName: userLast,
+        name: `${userFirst} ${userLast}`.trim(),
+        email: normalizeEmailAddress(data.user.email),
+        confirmEmail: normalizeEmailAddress(data.user.email),
+        phone: validPhoneCheck.valid && validPhoneCheck.e164 ? validPhoneCheck.e164 : (customerInfo.phone || ''),
+        checkoutType: 'registered'
+      };
+      setCustomerInfo(nextInfo);
+      await updateCustomerInfo(nextInfo);
+      if (nextInfo.phone && validateAndNormalizeMobileNumber(nextInfo.phone, { required: false }).valid) {
         setStep('ORDER_SUMMARY');
         notifyCheckoutStartedApi().catch(() => {});
       }
     } catch (err) {
       setAuthError(err.message || 'Incorrect email or password. Please check your details and try again.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  // Supabase Create Account during Checkout (QA #40, #56, #57)
+  const handleCheckoutCreateAccount = async (e) => {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthError(null);
+    setAuthDuplicatePrompt(false);
+    setAuthInfoNotice(null);
+
+    const firstName = String(loginForm.firstName || '').trim();
+    const lastName = String(loginForm.lastName || '').trim();
+    if (!firstName || !lastName) {
+      setAuthError('Please enter your first and last name.');
+      setAuthLoading(false);
+      return;
+    }
+
+    const normalizedEmail = normalizeEmailAddress(loginForm.email);
+    if (!isValidEmailAddress(normalizedEmail)) {
+      setAuthError('Please enter a valid email address.');
+      setAuthLoading(false);
+      return;
+    }
+
+    const phoneCheck = validateAndNormalizeMobileNumber(loginForm.phone, { required: true });
+    if (!phoneCheck.valid || !phoneCheck.e164) {
+      setAuthError(phoneCheck.error || 'Please enter a valid mobile number.');
+      setAuthLoading(false);
+      return;
+    }
+
+    const pwdCheck = validateStrongPassword(loginForm.password, {
+      email: normalizedEmail,
+      fullName: `${firstName} ${lastName}`,
+    });
+    if (!pwdCheck.valid) {
+      setAuthError(pwdCheck.error);
+      setAuthLoading(false);
+      return;
+    }
+
+    if (loginForm.password !== loginForm.confirmPassword) {
+      setAuthError('Passwords do not match. Please ensure both passwords match.');
+      setAuthLoading(false);
+      return;
+    }
+
+    if (!loginForm.agreeAccountTerms) {
+      setAuthError('Please agree to the Terms & Conditions and Privacy Policy to create an account.');
+      setAuthLoading(false);
+      return;
+    }
+
+    try {
+      const isLocalhost =
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' ||
+         window.location.hostname === '127.0.0.1' ||
+         window.location.hostname.endsWith('.local'));
+      const emailRedirectTo = isLocalhost
+        ? `${window.location.origin}/auth/callback`
+        : 'https://ticketmahal.com/auth/callback';
+
+      const { data, error } = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password: loginForm.password,
+        options: {
+          emailRedirectTo,
+          data: {
+            first_name: firstName,
+            last_name: lastName,
+            full_name: `${firstName} ${lastName}`.trim(),
+            phone: phoneCheck.e164
+          }
+        }
+      });
+
+      if (error) {
+        const msg = (error.message || '').toLowerCase();
+        if (msg.includes('already registered') || msg.includes('already exists') || msg.includes('duplicate')) {
+          setAuthDuplicatePrompt(true);
+          throw new Error('Unable to create a new account with this email. If you already have an account, please sign in or reset your password.');
+        }
+        throw error;
+      }
+
+      if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        setAuthDuplicatePrompt(true);
+        throw new Error('Unable to create a new account with this email. If you already have an account, please sign in or reset your password.');
+      }
+
+      const nextInfo = {
+        firstName,
+        lastName,
+        name: `${firstName} ${lastName}`.trim(),
+        email: normalizedEmail,
+        confirmEmail: normalizedEmail,
+        phone: phoneCheck.e164,
+        checkoutType: data?.session ? 'registered' : 'guest'
+      };
+      setCustomerInfo(nextInfo);
+      await updateCustomerInfo(nextInfo);
+
+      if (data?.session) {
+        setStep('ORDER_SUMMARY');
+        notifyCheckoutStartedApi().catch(() => {});
+      } else {
+        setAuthInfoNotice(
+          `Verification link sent to ${normalizedEmail}. You can verify your inbox later or continue to checkout with your reserved seats.`
+        );
+        setStep('ORDER_SUMMARY');
+        notifyCheckoutStartedApi().catch(() => {});
+      }
+    } catch (err) {
+      setAuthError(err.message || 'Unable to create account. Please check your details and try again.');
     } finally {
       setAuthLoading(false);
     }
@@ -554,6 +798,29 @@ export default function UnifiedBookingModal({
       return;
     }
 
+    if (!termsAccepted) {
+      setTermsError(TERMS_REQUIRED_ERROR);
+      termsCheckboxRef.current?.focus();
+      termsCheckboxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    setTermsError(null);
+
+    const policySummary = buildEventPolicySummary(movie);
+    const contactEmail = normalizeEmailAddress(customerInfo.email || cart.customerInfo?.email || '');
+    const phoneCheck = validateAndNormalizeMobileNumber(customerInfo.phone || cart.customerInfo?.phone || '', { required: true });
+
+    if (!isValidEmailAddress(contactEmail)) {
+      setSeatConflictError('Please provide a valid email address before confirming your booking.');
+      setStep('IDENTIFICATION');
+      return;
+    }
+    if (!phoneCheck.valid || !phoneCheck.e164) {
+      setSeatConflictError(phoneCheck.error || 'Please enter a valid mobile number.');
+      setStep('IDENTIFICATION');
+      return;
+    }
+
     setIsProcessingBooking(true);
     setSeatConflictError(null);
 
@@ -564,6 +831,8 @@ export default function UnifiedBookingModal({
     const ref = readStoredCartRef();
     const accessToken = await getAccessToken();
     const dominantTier = cart.items?.[0]?.categoryName || (selectedSeats.length > 0 ? getSeatTier(selectedSeats[0]) : 'Standard Admission');
+    const resolvedFullName =
+      String(customerInfo.name || `${customerInfo.firstName || ''} ${customerInfo.lastName || ''}`.trim() || cart.customerInfo?.name || 'Valued Guest').trim();
 
     try {
       const res = await createDemoBooking({
@@ -579,12 +848,18 @@ export default function UnifiedBookingModal({
         idempotencyKey: checkoutIdemKeyRef.current,
         accessToken,
         customerInfo: {
-          name: customerInfo.name || cart.customerInfo?.name || 'Valued Guest',
-          email: customerInfo.email || cart.customerInfo?.email,
-          phone: customerInfo.phone || cart.customerInfo?.phone
+          name: resolvedFullName,
+          firstName: customerInfo.firstName || resolvedFullName.split(/\s+/)[0] || '',
+          lastName: customerInfo.lastName || resolvedFullName.split(/\s+/).slice(1).join(' ') || '',
+          email: contactEmail,
+          phone: phoneCheck.e164
         },
         userId: user?.id || null,
-        promoCode: cart.appliedPromo
+        promoCode: cart.appliedPromo,
+        termsAccepted: true,
+        termsVersion: policySummary.termsVersion,
+        refundPolicyVersion: policySummary.refundPolicyVersion,
+        checkoutType: user ? 'registered' : 'guest'
       });
 
       if (!res.success) {
@@ -918,181 +1193,307 @@ export default function UnifiedBookingModal({
         {/* STEP 2: CUSTOMER IDENTIFICATION */}
         {step === 'IDENTIFICATION' && (
           <div className="p-6 max-w-xl mx-auto">
-            <div className="text-center mb-6">
-              <h2 className="font-playfair text-2xl font-bold text-[#292725]">
-                {isRtl ? 'كيف ترغب في المتابعة؟' : 'How would you like to continue?'}
-              </h2>
-              <p className="text-xs text-neutral-500 mt-1">
-                {isRtl 
-                  ? `مقاعدك (${selectedSeats.join(', ')}) محجوزة بأمان لمدة 10 دقائق.`
-                  : `Your seats (${selectedSeats.join(', ')}) are securely locked for the next 10 minutes.`}
-              </p>
-            </div>
-
-            {/* Method Tabs */}
-            <div className="grid grid-cols-3 gap-2 p-1 bg-[#FAF6EE] rounded-2xl mb-6 border border-[#EDE3D5]">
-              <button
-                onClick={() => setIdMethod('quick')}
-                className={`py-2 text-xs font-bold rounded-xl transition-all ${
-                  idMethod === 'quick' ? 'bg-[#7A1F2B] text-white shadow-sm' : 'text-neutral-600 hover:text-black'
-                }`}
-              >
-                {isRtl ? 'طلب سريع' : 'Quick Order'}
-              </button>
-              <button
-                onClick={() => setIdMethod('google')}
-                className={`py-2 text-xs font-bold rounded-xl transition-all ${
-                  idMethod === 'google' ? 'bg-[#7A1F2B] text-white shadow-sm' : 'text-neutral-600 hover:text-black'
-                }`}
-              >
-                {isRtl ? 'Google' : 'Google Auth'}
-              </button>
-              <button
-                onClick={() => setIdMethod('login')}
-                className={`py-2 text-xs font-bold rounded-xl transition-all ${
-                  idMethod === 'login' ? 'bg-[#7A1F2B] text-white shadow-sm' : 'text-neutral-600 hover:text-black'
-                }`}
-              >
-                {t('nav.signIn')}
-              </button>
-            </div>
-
-            {authError && (
-              <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs">
-                {authError}
-              </div>
-            )}
-
-            {/* QUICK ORDER FORM */}
-            {idMethod === 'quick' && (
-              <form onSubmit={handleQuickOrderSubmit} className="space-y-4">
-                <div>
-                  <label className="text-xs font-bold text-neutral-700 block mb-1">
-                    {t('booking.email')} *
-                  </label>
-                  <div className="relative">
-                    <Mail size={16} className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 text-neutral-400`} />
-                    <input
-                      type="email"
-                      required
-                      placeholder="alex.smith@example.com"
-                      value={customerInfo.email}
-                      onChange={(e) => setCustomerInfo({ ...customerInfo, email: e.target.value })}
-                      className={`w-full ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white`}
-                    />
-                  </div>
-                  <span className="text-[11px] text-neutral-400 mt-1 block">
-                    {isRtl ? 'سيتم تسليم التذاكر وإيصال الحجز إلى هذا البريد.' : 'Tickets and receipt will be delivered to this email.'}
+            {user ? (
+              <form onSubmit={handleCompleteProfileSubmit} className="space-y-4">
+                <div className="bg-[#FAF7F2] p-4 rounded-2xl border border-[#EDE3D5]">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#7A1F2B] block mb-1">
+                    {isRtl ? 'أكمل ملفك الشخصي' : 'Complete Your Profile'}
                   </span>
+                  <p className="text-xs text-neutral-600 leading-relaxed">
+                    {isRtl
+                      ? <>مسجل الدخول باسم <strong className="ltr-lock" dir="ltr">{user.email}</strong>. يرجى تأكيد اسمك ورقم هاتفك للمتابعة إلى ملخص الطلب.</>
+                      : <>Signed in as <strong dir="ltr">{user.email}</strong>. Confirm your contact details below to proceed to Order Summary.</>}
+                  </p>
                 </div>
 
-                <div>
-                  <label className="text-xs font-bold text-neutral-700 block mb-1">
-                    {t('booking.fullName')} *
-                  </label>
-                  <div className="relative">
-                    <User size={16} className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 text-neutral-400`} />
+                {authError && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs">
+                    {authError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-neutral-700 block mb-1">First Name *</label>
                     <input
                       type="text"
                       required
-                      placeholder="Alex Smith"
-                      value={customerInfo.name}
-                      onChange={(e) => setCustomerInfo({ ...customerInfo, name: e.target.value })}
-                      className={`w-full ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white`}
+                      value={customerInfo.firstName}
+                      onChange={(e) => setCustomerInfo({ ...customerInfo, firstName: e.target.value, name: `${e.target.value} ${customerInfo.lastName || ''}`.trim() })}
+                      placeholder="First Name"
+                      autoComplete="given-name"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-neutral-700 block mb-1">Last Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={customerInfo.lastName}
+                      onChange={(e) => setCustomerInfo({ ...customerInfo, lastName: e.target.value, name: `${customerInfo.firstName || ''} ${e.target.value}`.trim() })}
+                      placeholder="Last Name"
+                      autoComplete="family-name"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white"
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="text-xs font-bold text-neutral-700 block mb-1">
-                    {t('booking.phone')} *
-                  </label>
-                  <div className="relative">
-                    <Phone size={16} className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 text-neutral-400`} />
-                    <input
-                      type="tel"
-                      required
-                      placeholder="+971 50 123 4567"
-                      value={customerInfo.phone}
-                      onChange={(e) => setCustomerInfo({ ...customerInfo, phone: e.target.value })}
-                      dir="ltr"
-                      className={`w-full ${isRtl ? 'pr-10 pl-4 text-right' : 'pl-10 pr-4'} py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white font-mono`}
-                    />
-                  </div>
-                </div>
+                <PhoneNumberInput
+                  id="complete-profile-phone"
+                  label="Mobile Number"
+                  compact
+                  required
+                  value={customerInfo.phone}
+                  onChange={(e164OrRaw) => setCustomerInfo((prev) => ({ ...prev, phone: e164OrRaw }))}
+                />
 
                 <button
                   type="submit"
-                  className="w-full py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] transition-all text-sm uppercase tracking-wider"
+                  disabled={authLoading}
+                  className="w-full py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] transition-all text-sm uppercase tracking-wider cursor-pointer disabled:opacity-60"
                 >
-                  {isRtl ? 'المتابعة إلى ملخص الطلب ←' : 'Continue to Order Summary →'}
+                  {authLoading ? t('common.loading') : (isRtl ? 'حفظ البيانات والمتابعة ←' : 'Continue to Order Summary →')}
                 </button>
               </form>
-            )}
+            ) : (
+              <>
+                <div className="text-center mb-5">
+                  <h2 className="font-playfair text-2xl font-bold text-[#292725]">
+                    {isRtl ? 'كيف ترغب في المتابعة؟' : 'How would you like to continue?'}
+                  </h2>
+                  <p className="text-xs text-neutral-500 mt-1">
+                    {isRtl
+                      ? `مقاعدك (${selectedSeats.length > 0 ? selectedSeats.join(', ') : `${totalGaCount} تذكرة`}) محجوزة بأمان.`
+                      : `Your selection (${selectedSeats.length > 0 ? selectedSeats.join(', ') : `${totalGaCount} Ticket(s)`}) remains securely reserved while you choose how to check out.`}
+                  </p>
+                </div>
 
-            {/* GOOGLE AUTH */}
-            {idMethod === 'google' && (
-              <div className="text-center py-4 space-y-4">
-                {user ? (
-                  <form onSubmit={handleCompleteProfileSubmit} className="text-left space-y-4">
-                    <div className="bg-[#FAF7F2] p-4 rounded-xl border border-[#EDE3D5]">
-                      <span className="text-xs font-bold uppercase tracking-wider text-[#7A1F2B] block mb-1">
-                        {isRtl ? 'أكمل ملفك الشخصي' : 'Complete Your Profile'}
+                {/* Three Explicit Checkout Options (QA #41 Req 6) */}
+                <div className="grid grid-cols-3 gap-2 p-1.5 bg-[#FAF6EE] rounded-2xl mb-5 border border-[#EDE3D5]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIdMethod('quick');
+                      setAuthError(null);
+                      setAuthDuplicatePrompt(false);
+                    }}
+                    className={`py-2.5 px-2 rounded-xl transition-all text-center cursor-pointer ${
+                      idMethod === 'quick' ? 'bg-[#7A1F2B] text-white shadow-sm' : 'text-neutral-700 hover:text-black'
+                    }`}
+                  >
+                    <span className="text-xs font-bold block">{isRtl ? 'طلب سريع' : 'Quick Order'}</span>
+                    <span className={`text-[10px] block leading-tight mt-0.5 ${idMethod === 'quick' ? 'text-white/80' : 'text-neutral-500'}`}>
+                      Guest checkout
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIdMethod('signin');
+                      setAuthError(null);
+                      setAuthDuplicatePrompt(false);
+                    }}
+                    className={`py-2.5 px-2 rounded-xl transition-all text-center cursor-pointer ${
+                      idMethod === 'signin' ? 'bg-[#7A1F2B] text-white shadow-sm' : 'text-neutral-700 hover:text-black'
+                    }`}
+                  >
+                    <span className="text-xs font-bold block">{t('nav.signIn')}</span>
+                    <span className={`text-[10px] block leading-tight mt-0.5 ${idMethod === 'signin' ? 'text-white/80' : 'text-neutral-500'}`}>
+                      Existing account
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIdMethod('register');
+                      setAuthError(null);
+                      setAuthDuplicatePrompt(false);
+                    }}
+                    className={`py-2.5 px-2 rounded-xl transition-all text-center cursor-pointer ${
+                      idMethod === 'register' ? 'bg-[#7A1F2B] text-white shadow-sm' : 'text-neutral-700 hover:text-black'
+                    }`}
+                  >
+                    <span className="text-xs font-bold block">Create Account</span>
+                    <span className={`text-[10px] block leading-tight mt-0.5 ${idMethod === 'register' ? 'text-white/80' : 'text-neutral-500'}`}>
+                      Email or Google
+                    </span>
+                  </button>
+                </div>
+
+                {authError && (
+                  <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs space-y-2">
+                    <p>{authError}</p>
+                    {authDuplicatePrompt && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIdMethod('signin');
+                            setLoginForm((prev) => ({ ...prev, email: normalizeEmailAddress(loginForm.email) }));
+                            setAuthError(null);
+                            setAuthDuplicatePrompt(false);
+                          }}
+                          className="px-3 py-1 bg-[#7A1F2B] text-white rounded-full font-bold text-[11px] cursor-pointer"
+                        >
+                          Sign In
+                        </button>
+                        <Link
+                          to="/reset-password"
+                          onClick={() => {
+                            saveAuthReturnPath(`/events/${movie.slug || movie.id}?checkout=1`);
+                          }}
+                          className="px-3 py-1 bg-white border border-red-200 text-[#7A1F2B] rounded-full font-bold text-[11px]"
+                        >
+                          Reset Password
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {authInfoNotice && (
+                  <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs">
+                    {authInfoNotice}
+                  </div>
+                )}
+
+                {/* OPTION 1: QUICK ORDER (GENUINE GUEST CHECKOUT — NO ACCOUNT OR PASSWORD REQUIRED) */}
+                {idMethod === 'quick' && (
+                  <form onSubmit={handleQuickOrderSubmit} className="space-y-4">
+                    <div className="p-3 rounded-xl bg-[#FAF6EE] border border-[#EDE3D5] text-[11px] text-neutral-700">
+                      Continue as a guest without creating an account. All major email providers (Gmail, Outlook, Yahoo, iCloud, corporate) and UAE/international mobile numbers are supported.
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-bold text-neutral-700 block mb-1">First Name *</label>
+                        <div className="relative">
+                          <User size={15} className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 text-neutral-400`} />
+                          <input
+                            type="text"
+                            required
+                            placeholder="Alex"
+                            autoComplete="given-name"
+                            value={customerInfo.firstName}
+                            onChange={(e) => setCustomerInfo({ ...customerInfo, firstName: e.target.value, name: `${e.target.value} ${customerInfo.lastName || ''}`.trim() })}
+                            className={`w-full ${isRtl ? 'pr-9 pl-3' : 'pl-9 pr-3'} py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white`}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-xs font-bold text-neutral-700 block mb-1">Last Name *</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Smith"
+                          autoComplete="family-name"
+                          value={customerInfo.lastName}
+                          onChange={(e) => setCustomerInfo({ ...customerInfo, lastName: e.target.value, name: `${customerInfo.firstName || ''} ${e.target.value}`.trim() })}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-neutral-700 block mb-1">{t('booking.email')} *</label>
+                      <div className="relative">
+                        <Mail size={16} className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 text-neutral-400`} />
+                        <input
+                          type="email"
+                          required
+                          autoComplete="email"
+                          placeholder="name@company.com or name@outlook.com"
+                          value={customerInfo.email}
+                          onChange={(e) => setCustomerInfo({ ...customerInfo, email: e.target.value })}
+                          className={`w-full ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white`}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-neutral-700 block mb-1">Confirm Email Address *</label>
+                      <div className="relative">
+                        <Mail size={16} className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 text-neutral-400`} />
+                        <input
+                          type="email"
+                          required
+                          autoComplete="email"
+                          placeholder="Re-enter your email address"
+                          value={customerInfo.confirmEmail}
+                          onChange={(e) => setCustomerInfo({ ...customerInfo, confirmEmail: e.target.value })}
+                          className={`w-full ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white`}
+                        />
+                      </div>
+                      <span className="text-[11px] text-neutral-400 mt-1 block">
+                        Your E-Tickets and secure access link will be sent directly to this email.
                       </span>
-                      <p className="text-xs text-neutral-600 leading-relaxed">
-                        {isRtl 
-                          ? <>مسجل الدخول باسم <strong className="ltr-lock" dir="ltr">{user.email}</strong>. يرجى تأكيد بياناتك بالأسفل لإتمام الحجز.</>
-                          : <>Signed in as <strong>{user.email}</strong>. Please confirm your details below to finalize your booking.</>}
-                      </p>
                     </div>
 
-                    <div>
-                      <label className="text-xs font-bold text-neutral-700 block mb-1">
-                        {t('auth.firstName')} *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={customerInfo.name}
-                        onChange={(e) => setCustomerInfo({ ...customerInfo, name: e.target.value })}
-                        className="w-full px-4 py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-bold text-neutral-700 block mb-1">
-                        {t('booking.phone')} *
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        placeholder="+971 50 123 4567"
-                        value={customerInfo.phone}
-                        onChange={(e) => setCustomerInfo({ ...customerInfo, phone: e.target.value })}
-                        dir="ltr"
-                        className="w-full px-4 py-2.5 rounded-xl border border-[#EDE3D5] text-sm focus:outline-none focus:border-[#7A1F2B] bg-white font-mono"
-                      />
-                    </div>
+                    <PhoneNumberInput
+                      id="quick-order-phone"
+                      label={`${t('booking.phone')}`}
+                      compact
+                      required
+                      value={customerInfo.phone}
+                      onChange={(e164OrRaw) => setCustomerInfo((prev) => ({ ...prev, phone: e164OrRaw }))}
+                    />
 
                     <button
                       type="submit"
-                      disabled={authLoading}
-                      className="w-full py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] transition-all text-sm uppercase tracking-wider"
+                      className="w-full py-3.5 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] transition-all text-sm uppercase tracking-wider cursor-pointer"
                     >
-                      {authLoading ? t('common.loading') : (isRtl ? 'حفظ البيانات والمتابعة ←' : 'Complete Profile & Continue →')}
+                      {isRtl ? 'المتابعة إلى ملخص الطلب ←' : 'Continue to Order Summary →'}
                     </button>
                   </form>
-                ) : (
-                  <>
-                    <p className="text-sm text-neutral-600">
-                      {isRtl 
-                        ? 'سجل دخولك فورياً باستخدام حساب Google. سيبقى حجز مقاعدك مؤمناً لمدة 10 دقائق.' 
-                        : 'Sign in instantly with your Google account. Your seat hold of 10 minutes remains active.'}
-                    </p>
+                )}
+
+                {/* OPTION 2: SIGN IN TO EXISTING ACCOUNT (EMAIL OR GOOGLE) */}
+                {idMethod === 'signin' && (
+                  <div className="space-y-4">
+                    <form onSubmit={handleCheckoutSignIn} className="space-y-4">
+                      <div>
+                        <label className="text-xs font-bold text-neutral-700 block mb-1">
+                          {t('auth.emailLabel')} *
+                        </label>
+                        <input
+                          type="email"
+                          required
+                          autoComplete="email"
+                          placeholder="name@domain.com"
+                          value={loginForm.email}
+                          onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
+                          className="w-full px-4 py-2.5 rounded-xl border border-[#EDE3D5] text-sm bg-white focus:outline-none focus:border-[#7A1F2B]"
+                        />
+                      </div>
+                      <PasswordField
+                        id="checkout-signin-password"
+                        label={t('auth.passwordLabel')}
+                        value={loginForm.password}
+                        onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                        autoComplete="current-password"
+                      />
+
+                      <button
+                        type="submit"
+                        disabled={authLoading}
+                        className="w-full py-3 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] transition-all text-sm uppercase tracking-wider cursor-pointer disabled:opacity-60"
+                      >
+                        {authLoading ? t('auth.signingIn') : 'Sign In & Continue'}
+                      </button>
+                    </form>
+
+                    <div className="relative my-3 flex items-center justify-center">
+                      <div className="border-t border-[#EDE3D5] w-full" />
+                      <span className="bg-[#FFFDF8] px-3 text-[11px] text-neutral-400 uppercase tracking-wider">or</span>
+                      <div className="border-t border-[#EDE3D5] w-full" />
+                    </div>
+
                     <button
+                      type="button"
                       onClick={handleGoogleAuth}
                       disabled={authLoading}
-                      className="w-full py-3 bg-white border border-[#EDE3D5] hover:border-[#7A1F2B] rounded-xl font-bold text-sm text-[#292725] shadow-xs flex items-center justify-center gap-3 transition-all"
+                      className="w-full py-3 bg-white border border-[#EDE3D5] hover:border-[#7A1F2B] rounded-xl font-bold text-sm text-[#292725] shadow-xs flex items-center justify-center gap-3 transition-all cursor-pointer"
                     >
                       <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
                         <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -1100,63 +1501,137 @@ export default function UnifiedBookingModal({
                         <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
                         <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                       </svg>
-                      {authLoading ? t('common.loading') : t('auth.googleSignIn')}
+                      {authLoading ? t('common.loading') : 'Continue with Google'}
                     </button>
-                  </>
+                  </div>
                 )}
-              </div>
-            )}
 
-            {/* EMAIL LOGIN */}
-            {idMethod === 'login' && (
-              <form onSubmit={handleEmailAuth} className="space-y-4">
-                <div>
-                  <label className="text-xs font-bold text-neutral-700 block mb-1">
-                    {t('auth.emailLabel')}
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={loginForm.email}
-                    onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
-                    className="w-full px-4 py-2.5 rounded-xl border border-[#EDE3D5] text-sm bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-neutral-700 block mb-1">
-                    {t('auth.passwordLabel')}
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    value={loginForm.password}
-                    onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-                    className="w-full px-4 py-2.5 rounded-xl border border-[#EDE3D5] text-sm bg-white"
-                  />
-                </div>
+                {/* OPTION 3: CREATE ACCOUNT (EMAIL/PASSWORD WITH STRONG POLICY OR GOOGLE) */}
+                {idMethod === 'register' && (
+                  <div className="space-y-4">
+                    <button
+                      type="button"
+                      onClick={handleGoogleAuth}
+                      disabled={authLoading}
+                      className="w-full py-2.5 bg-white border border-[#EDE3D5] hover:border-[#7A1F2B] rounded-xl font-bold text-xs text-[#292725] shadow-xs flex items-center justify-center gap-2.5 transition-all cursor-pointer"
+                    >
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+                      </svg>
+                      Continue with Google
+                    </button>
 
-                <div className="flex justify-between items-center text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setLoginForm({ ...loginForm, isSignUp: !loginForm.isSignUp })}
-                    className="text-[#7A1F2B] font-semibold underline"
-                  >
-                    {loginForm.isSignUp 
-                      ? (isRtl ? 'لديك حساب بالفعل؟ تسجيل الدخول' : 'Already have an account? Sign In') 
-                      : (isRtl ? 'جديد في تيكت محل؟ إنشاء حساب' : 'New to Ticket Mahal? Create Account')}
-                  </button>
-                </div>
+                    <div className="relative flex items-center justify-center">
+                      <div className="border-t border-[#EDE3D5] w-full" />
+                      <span className="bg-[#FFFDF8] px-3 text-[10px] text-neutral-400 uppercase tracking-wider">or register with email</span>
+                      <div className="border-t border-[#EDE3D5] w-full" />
+                    </div>
 
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="w-full py-3 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] transition-all text-sm uppercase tracking-wider"
-                >
-                  {authLoading 
-                    ? t('auth.signingIn') 
-                    : (loginForm.isSignUp ? (isRtl ? 'إنشاء حساب والمتابعة' : 'Sign Up & Continue') : (isRtl ? 'تسجيل الدخول والمتابعة' : 'Sign In & Continue'))}
-                </button>
-              </form>
+                    <form onSubmit={handleCheckoutCreateAccount} className="space-y-3.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-xs font-bold text-neutral-700 block mb-1">First Name *</label>
+                          <input
+                            type="text"
+                            required
+                            autoComplete="given-name"
+                            value={loginForm.firstName}
+                            onChange={(e) => setLoginForm({ ...loginForm, firstName: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#EDE3D5] text-sm bg-white focus:outline-none focus:border-[#7A1F2B]"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs font-bold text-neutral-700 block mb-1">Last Name *</label>
+                          <input
+                            type="text"
+                            required
+                            autoComplete="family-name"
+                            value={loginForm.lastName}
+                            onChange={(e) => setLoginForm({ ...loginForm, lastName: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#EDE3D5] text-sm bg-white focus:outline-none focus:border-[#7A1F2B]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-bold text-neutral-700 block mb-1">{t('auth.emailLabel')} *</label>
+                        <input
+                          type="email"
+                          required
+                          autoComplete="email"
+                          placeholder="name@domain.com"
+                          value={loginForm.email}
+                          onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#EDE3D5] text-sm bg-white focus:outline-none focus:border-[#7A1F2B]"
+                        />
+                      </div>
+
+                      <PhoneNumberInput
+                        id="checkout-signup-phone"
+                        label="Mobile Number"
+                        compact
+                        required
+                        value={loginForm.phone}
+                        onChange={(e164OrRaw) => setLoginForm((prev) => ({ ...prev, phone: e164OrRaw }))}
+                      />
+
+                      <div>
+                        <PasswordField
+                          id="checkout-signup-password"
+                          label="Password"
+                          value={loginForm.password}
+                          onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                          autoComplete="new-password"
+                          minLength={MIN_PASSWORD_LENGTH}
+                          maxLength={MAX_PASSWORD_LENGTH}
+                        />
+                        <PasswordStrengthMeter
+                          password={loginForm.password}
+                          email={loginForm.email}
+                          fullName={`${loginForm.firstName} ${loginForm.lastName}`}
+                        />
+                      </div>
+
+                      <PasswordField
+                        id="checkout-signup-confirm-password"
+                        label="Confirm Password"
+                        value={loginForm.confirmPassword}
+                        onChange={(e) => setLoginForm({ ...loginForm, confirmPassword: e.target.value })}
+                        autoComplete="new-password"
+                        minLength={MIN_PASSWORD_LENGTH}
+                        maxLength={MAX_PASSWORD_LENGTH}
+                      />
+
+                      <label className="flex items-start gap-2 cursor-pointer text-xs text-neutral-600">
+                        <input
+                          type="checkbox"
+                          checked={loginForm.agreeAccountTerms}
+                          onChange={(e) => setLoginForm({ ...loginForm, agreeAccountTerms: e.target.checked })}
+                          className="mt-0.5 w-4 h-4 rounded border-[#EDE3D5] text-[#7A1F2B]"
+                        />
+                        <span>
+                          I agree to the{' '}
+                          <button type="button" onClick={() => setPolicySheet('terms')} className="text-[#7A1F2B] font-semibold underline cursor-pointer">
+                            Terms &amp; Conditions
+                          </button>{' '}
+                          and <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="text-[#7A1F2B] font-semibold underline">Privacy Policy</Link>.
+                        </span>
+                      </label>
+
+                      <button
+                        type="submit"
+                        disabled={authLoading}
+                        className="w-full py-3 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] transition-all text-sm uppercase tracking-wider cursor-pointer disabled:opacity-60"
+                      >
+                        {authLoading ? t('common.loading') : 'Create Account & Continue'}
+                      </button>
+                    </form>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -1396,6 +1871,18 @@ export default function UnifiedBookingModal({
                     <span className="text-neutral-500">{t('booking.email')}:</span>
                     <span className="font-semibold text-[#292725] ltr-lock" dir="ltr">{customerInfo.email || cart.customerInfo?.email}</span>
                   </div>
+                  {(customerInfo.phone || cart.customerInfo?.phone) && (
+                    <div className="flex justify-between">
+                      <span className="text-neutral-500">{t('booking.phone')}:</span>
+                      <span className="font-semibold font-mono text-[#292725] ltr-lock" dir="ltr">
+                        {normalizePhoneForDisplay(customerInfo.phone || cart.customerInfo?.phone)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span className="text-neutral-500">Checkout Type:</span>
+                    <span className="font-semibold text-[#7A1F2B]">{user ? 'Registered Account' : 'Quick Order / Guest'}</span>
+                  </div>
                 </div>
 
                 {/* Promo Code Input Section */}
@@ -1497,6 +1984,41 @@ export default function UnifiedBookingModal({
                   </div>
                 </div>
 
+                {/* Booking & Cancellation Information (QA #43) */}
+                {(() => {
+                  const policy = buildEventPolicySummary(movie);
+                  return (
+                    <div className="p-3.5 bg-[#FAF6EE] rounded-xl border border-[#EDE3D5] text-xs space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[#7A1F2B] flex items-center gap-1.5">
+                          <Info size={14} className="shrink-0" />
+                          <span>Booking &amp; Cancellation Information</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPolicySheet('refund')}
+                          className="text-[11px] font-bold text-[#7A1F2B] underline hover:text-[#52141c] cursor-pointer shrink-0"
+                        >
+                          View Refund &amp; Cancellation Policy
+                        </button>
+                      </div>
+                      <p className="text-neutral-700 leading-relaxed text-[11px]">
+                        {policy.cancellationEligibility}
+                      </p>
+                      {policy.deadlineSummary && (
+                        <p className="text-[11px] font-semibold text-[#7A1F2B]">
+                          {policy.deadlineSummary}
+                        </p>
+                      )}
+                      {policy.hasEventSpecificPolicy && movie.refund_policy && (
+                        <p className="text-[11px] text-neutral-600">
+                          <strong>Refund Policy:</strong> {policy.refundEligibility}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {/* Authoritative Currency & Controlled Demo Payment Notice */}
                 <div className="p-3 bg-[#FAF6EE] rounded-xl border border-[#EDE3D5] text-[11px] text-[#7A1F2B] space-y-1">
                   <div className="font-bold flex items-center gap-1.5">
@@ -1506,41 +2028,64 @@ export default function UnifiedBookingModal({
                   <p className="text-neutral-700 leading-relaxed text-[11px]">
                     {t('booking.actualChargeNotice')}
                   </p>
-                  <p className="text-[10px] text-neutral-500 pt-0.5">
-                    {isRtl 
-                      ? 'بوابة الدفع في وضع العرض التجريبي المعتمد (N-Genius مؤجلة حالياً). النقر أدناه يؤكد حجزك فورياً دون خصم من بطاقتك.' 
-                      : 'Controlled Demo Payment Active: Network International N-Genius gateway is temporarily on hold. Clicking the button below confirms this booking immediately without charging your card.'}
+                  <p className="text-[11px] font-semibold text-[#92400E] bg-[#FEF3C7]/70 border border-[#FCD34D]/60 rounded-lg px-2.5 py-1.5 mt-1">
+                    {DEMO_PAYMENT_NOTICE}
                   </p>
                 </div>
 
+                {/* Mandatory Terms & Conditions Checkbox (QA #42) */}
+                <div className={`p-3.5 rounded-xl border transition-colors ${termsError ? 'bg-red-50/90 border-red-300' : 'bg-[#FFFDF8] border-[#EDE3D5]'}`}>
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      ref={termsCheckboxRef}
+                      id="checkout-terms-checkbox"
+                      type="checkbox"
+                      checked={termsAccepted}
+                      onChange={(e) => {
+                        setTermsAccepted(e.target.checked);
+                        if (e.target.checked) setTermsError(null);
+                      }}
+                      className="mt-0.5 w-4 h-4 rounded border-[#D8CBB8] text-[#7A1F2B] focus:ring-2 focus:ring-[#F5A300] focus:ring-offset-1 cursor-pointer shrink-0"
+                    />
+                    <span className="text-xs text-[#292725] leading-relaxed">
+                      I have read and agree to the Ticket Mahal{' '}
+                      <button
+                        type="button"
+                        onClick={() => setPolicySheet('terms')}
+                        className="text-[#7A1F2B] font-semibold underline hover:text-[#52141c] cursor-pointer"
+                      >
+                        Terms &amp; Conditions
+                      </button>{' '}
+                      and acknowledge the applicable{' '}
+                      <button
+                        type="button"
+                        onClick={() => setPolicySheet('refund')}
+                        className="text-[#7A1F2B] font-semibold underline hover:text-[#52141c] cursor-pointer"
+                      >
+                        Refund &amp; Cancellation Policy
+                      </button>
+                      .
+                    </span>
+                  </label>
+                  {termsError && (
+                    <p role="alert" className="text-xs text-red-700 font-semibold mt-2 flex items-center gap-1.5">
+                      <AlertTriangle size={13} className="shrink-0" />
+                      <span>{termsError}</span>
+                    </p>
+                  )}
+                </div>
+
                 <button
+                  type="button"
                   onClick={handleCompleteDemoBooking}
                   disabled={isProcessingBooking}
-                  className="w-full py-4 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] disabled:opacity-50 transition-all text-sm uppercase tracking-wider flex items-center justify-center gap-2"
+                  className="w-full py-4 bg-[#7A1F2B] text-white font-bold rounded-xl shadow-lg hover:bg-[#601822] disabled:opacity-50 transition-all text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <ShieldCheck size={18} />
-                  {isProcessingBooking 
-                    ? t('booking.confirming') 
+                  {isProcessingBooking
+                    ? t('booking.confirming')
                     : `${t('booking.completeBooking')} (Pay ${formatAed(totalAmount)})`}
                 </button>
-
-                <p className="text-[11px] text-neutral-500 text-center leading-relaxed">
-                  {isRtl ? (
-                    <>
-                      بالتأكيد، أنت توافق على{' '}
-                      <Link to="/terms" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">شروط الخدمة</Link>،{' '}
-                      <Link to="/privacy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">سياسة الخصوصية</Link>، و{' '}
-                      <Link to="/refund-policy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">سياسة الاسترجاع</Link>.
-                    </>
-                  ) : (
-                    <>
-                      By confirming, you agree to Ticket Mahal's{' '}
-                      <Link to="/terms" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Terms & Conditions</Link>,{' '}
-                      <Link to="/privacy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Privacy Policy</Link>, and{' '}
-                      <Link to="/refund-policy" target="_blank" className="text-[#7A1F2B] underline hover:text-[#52141c]">Refund Policy</Link>.
-                    </>
-                  )}
-                </p>
               </div>
 
             </div>
@@ -1744,6 +2289,28 @@ export default function UnifiedBookingModal({
               )}
             </div>
 
+            {!user && (
+              <div className="p-4 rounded-2xl bg-[#FAF6EE] border border-[#EDE3D5] text-left space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-playfair text-base font-bold text-[#292725]">
+                      Create an Account for Easier Access
+                    </h4>
+                    <p className="text-xs text-neutral-600 mt-0.5 leading-relaxed">
+                      Optional: create a Ticket Mahal account to view and manage future bookings in one place. You can still access your tickets above anytime without an account.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPostPurchaseAuthModalOpen(true)}
+                    className="px-4 py-2 rounded-full bg-white border border-[#7A1F2B]/30 hover:border-[#7A1F2B] text-[#7A1F2B] font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer shrink-0"
+                  >
+                    Create Account (Optional)
+                  </button>
+                </div>
+              </div>
+            )}
+
             <p className="text-[11px] text-neutral-500 pt-1">
               {isRtl ? (
                 <>
@@ -1770,7 +2337,103 @@ export default function UnifiedBookingModal({
           );
         })()}
 
+        {/* NON-DESTRUCTIVE POLICY READER OVERLAY (Preserves Cart & 10-Min Countdown — QA #42 & #43) */}
+        {policySheet && (
+          <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="w-full max-w-2xl bg-[#FFFDF8] rounded-3xl border border-[#EDE3D5] shadow-2xl overflow-hidden max-h-[85vh] flex flex-col text-left"
+            >
+              <div className="px-6 py-4 bg-white border-b border-[#EDE3D5] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <FileText size={18} className="text-[#7A1F2B]" />
+                  <h4 className="font-playfair text-xl font-bold text-[#292725]">
+                    {policySheet === 'terms' ? 'Terms & Conditions' : 'Refund & Cancellation Policy'}
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPolicySheet(null)}
+                  className="p-2 rounded-full hover:bg-[#FAF6EE] text-neutral-600 cursor-pointer"
+                  aria-label="Return to checkout"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="p-6 overflow-y-auto space-y-4 text-xs text-neutral-700 leading-relaxed">
+                {(() => {
+                  const summary = buildEventPolicySummary(movie);
+                  if (policySheet === 'terms') {
+                    return (
+                      <>
+                        <p className="text-neutral-600">
+                          <strong>Effective Version:</strong> {summary.termsVersion} &bull; Ticket Mahal (ticketmahal.com)
+                        </p>
+                        <p>
+                          By confirming your reservation on <strong>ticketmahal.com</strong>, you agree to provide accurate contact details, abide by venue admission requirements, and review applicable event-specific policies.
+                        </p>
+                        {summary.eventTerms && (
+                          <div className="p-3.5 rounded-xl bg-white border border-[#EDE3D5] space-y-1">
+                            <span className="font-bold text-[#7A1F2B] block uppercase text-[10px]">Event-Specific Terms ({movie.title})</span>
+                            <p>{summary.eventTerms}</p>
+                          </div>
+                        )}
+                        <p>{TERMS_CHECKBOX_TEXT}</p>
+                        <p className="text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                          {DEMO_PAYMENT_NOTICE}
+                        </p>
+                      </>
+                    );
+                  }
+                  return (
+                    <>
+                      <p className="text-neutral-600">
+                        <strong>Policy Version:</strong> {summary.refundPolicyVersion} &bull; Ticket Mahal (ticketmahal.com)
+                      </p>
+                      <div className="p-3.5 rounded-xl bg-white border border-[#EDE3D5] space-y-1.5">
+                        <span className="font-bold text-[#7A1F2B] block uppercase text-[10px]">Applicable Policy ({movie.title})</span>
+                        <p><strong>Cancellation Policy:</strong> {summary.cancellationEligibility}</p>
+                        <p><strong>Refund Policy:</strong> {summary.refundEligibility}</p>
+                        {summary.deadlineSummary && <p><strong>Cancellation Deadline:</strong> {summary.deadlineSummary}</p>}
+                      </div>
+                      <p><strong>Event Cancellation:</strong> {summary.cancellationNote}</p>
+                      <p><strong>Postponed Events:</strong> {summary.postponementNote}</p>
+                      <p className="text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                        {DEMO_PAYMENT_NOTICE} Any simulated cancellations or refunds on demo bookings do not constitute bank card transfers.
+                      </p>
+                    </>
+                  );
+                })()}
+              </div>
+              <div className="px-6 py-4 bg-white border-t border-[#EDE3D5] flex flex-wrap items-center justify-between gap-3">
+                <Link
+                  to={policySheet === 'terms' ? '/terms' : '/refund-policy'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-semibold text-[#7A1F2B] underline inline-flex items-center gap-1"
+                >
+                  Open Full Page in New Tab <ExternalLink size={12} />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setPolicySheet(null)}
+                  className="px-5 py-2.5 bg-[#7A1F2B] text-white font-bold text-xs rounded-xl uppercase tracking-wider cursor-pointer"
+                >
+                  Return to Checkout
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
       </motion.div>
+
+      <AuthModal
+        isOpen={postPurchaseAuthModalOpen}
+        onClose={() => setPostPurchaseAuthModalOpen(false)}
+        initialStep="signup"
+      />
     </div>
   );
 }

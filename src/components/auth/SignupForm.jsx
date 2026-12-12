@@ -2,65 +2,75 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import PasswordField from './PasswordField';
+import PasswordStrengthMeter from './PasswordStrengthMeter';
 import AuthMessage from './AuthMessage';
+import PhoneNumberInput from '../common/PhoneNumberInput';
+import { normalizeEmailAddress, isValidEmailAddress } from '../../utils/emailUtils';
+import { validateAndNormalizeMobileNumber } from '../../utils/phoneUtils';
+import { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH, validateStrongPassword } from '../../utils/passwordPolicy';
 
-const SignupForm = ({ onSwitchToLogin }) => {
+const DUPLICATE_ACCOUNT_ERROR =
+  'Unable to create a new account with this email. If you already have an account, please sign in or reset your password.';
+
+const SignupForm = ({ onSwitchToLogin, onSwitchToForgot }) => {
   const { signUp } = useAuth();
-  
+
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
     email: '',
+    phone: '',
     password: '',
     confirmPassword: '',
-    agreeTerms: false
+    agreeTerms: false,
   });
-  
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [isDuplicateEmailError, setIsDuplicateEmailError] = useState(false);
   const [success, setSuccess] = useState(false);
-
-  const getPasswordStrength = (pass) => {
-    if (!pass) return { label: '', color: '' };
-    if (pass.length < 8) return { label: 'Too short', color: 'text-red-400' };
-    const hasLower = /[a-z]/.test(pass);
-    const hasUpper = /[A-Z]/.test(pass);
-    const hasNumber = /[0-9]/.test(pass);
-    const hasSpecial = /[^A-Za-z0-9]/.test(pass);
-    
-    const score = [hasLower, hasUpper, hasNumber, hasSpecial].filter(Boolean).length;
-    
-    if (score < 2) return { label: 'Weak', color: 'text-amber-500' };
-    if (score === 2) return { label: 'Fair', color: 'text-yellow-500' };
-    return { label: 'Strong', color: 'text-emerald-500' };
-  };
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
-    setFormData(prev => ({
+    setFormData((prev) => ({
       ...prev,
-      [name]: type === 'checkbox' ? checked : value
+      [name]: type === 'checkbox' ? checked : value,
     }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    
-    const normalizedEmail = (formData.email || '').trim();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(normalizedEmail)) {
+    setIsDuplicateEmailError(false);
+
+    const firstName = formData.firstName.trim();
+    const lastName = formData.lastName.trim();
+    if (!firstName || !lastName) {
+      return setError('Please enter your first and last name.');
+    }
+
+    const normalizedEmail = normalizeEmailAddress(formData.email);
+    if (!isValidEmailAddress(normalizedEmail)) {
       return setError('Please enter a valid email address.');
     }
 
-    if (!formData.password || formData.password.length < 6) {
-      return setError('Password must be at least 6 characters long.');
+    const phoneRes = validateAndNormalizeMobileNumber(formData.phone, { required: true });
+    if (!phoneRes.valid || !phoneRes.e164) {
+      return setError(phoneRes.error || 'Please enter a valid mobile number.');
+    }
+
+    const pwdCheck = validateStrongPassword(formData.password, {
+      email: normalizedEmail,
+      fullName: `${firstName} ${lastName}`,
+    });
+    if (!pwdCheck.valid) {
+      return setError(pwdCheck.error);
     }
 
     if (formData.password !== formData.confirmPassword) {
       return setError('Passwords do not match. Please ensure both passwords match.');
     }
-    
+
     if (!formData.agreeTerms) {
       return setError('You must agree to the Terms & Conditions.');
     }
@@ -69,24 +79,32 @@ const SignupForm = ({ onSwitchToLogin }) => {
 
     try {
       const { error: signUpError, data } = await signUp(normalizedEmail, formData.password, {
-        first_name: formData.firstName.trim(),
-        last_name: formData.lastName.trim(),
-        full_name: `${formData.firstName} ${formData.lastName}`.trim()
+        first_name: firstName,
+        last_name: lastName,
+        full_name: `${firstName} ${lastName}`.trim(),
+        phone: phoneRes.e164,
       });
-      
+
       if (signUpError) {
         const msg = (signUpError.message || '').toLowerCase();
-        if (msg.includes('already registered') || msg.includes('already exists') || msg.includes('user already registered')) {
-          throw new Error('This email already belongs to an account. Please sign in or use Forgot Password to recover your account.');
+        if (
+          msg.includes('already registered') ||
+          msg.includes('already exists') ||
+          msg.includes('user already registered') ||
+          msg.includes('duplicate')
+        ) {
+          setIsDuplicateEmailError(true);
+          throw new Error(DUPLICATE_ACCOUNT_ERROR);
         }
         throw signUpError;
       }
-      
-      if (data?.user?.identities?.length === 0) {
-        // User already exists edge case in Supabase
-        throw new Error('This email already belongs to an account. Please sign in or use Forgot Password to recover your account.');
+
+      // Supabase returns empty identities array when email already belongs to an existing account
+      if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        setIsDuplicateEmailError(true);
+        throw new Error(DUPLICATE_ACCOUNT_ERROR);
       }
-      
+
       setSuccess(true);
     } catch (err) {
       setError(err.message || 'Unable to create account. Please try again.');
@@ -105,13 +123,13 @@ const SignupForm = ({ onSwitchToLogin }) => {
         </div>
         <h4 className="font-playfair text-xl font-semibold text-ticket-charcoal mb-2">Check your inbox</h4>
         <p className="text-sm text-ticket-charcoal/70 mb-6">
-          We sent a verification link to: <br/>
-          <strong className="text-ticket-charcoal">{formData.email}</strong>
+          We sent a verification link to: <br />
+          <strong className="text-ticket-charcoal">{normalizeEmailAddress(formData.email)}</strong>
         </p>
         <p className="text-xs text-ticket-charcoal/50 mb-6">
           Please verify your email before signing in.
         </p>
-        <button 
+        <button
           onClick={onSwitchToLogin}
           className="w-full border border-ticket-beige hover:border-ticket-burgundy text-ticket-charcoal font-medium py-3 rounded-full transition-colors"
         >
@@ -121,97 +139,129 @@ const SignupForm = ({ onSwitchToLogin }) => {
     );
   }
 
-  const strength = getPasswordStrength(formData.password);
-
   return (
     <div className="text-left w-full">
       <AuthMessage type="error" message={error} />
-      
+
+      {isDuplicateEmailError && (
+        <div className="mb-4 flex items-center justify-center gap-3 text-xs">
+          <button
+            type="button"
+            onClick={onSwitchToLogin}
+            className="px-3.5 py-1.5 rounded-full bg-ticket-burgundy text-white font-semibold hover:bg-ticket-burgundy/90 transition-colors cursor-pointer"
+          >
+            Sign In
+          </button>
+          {onSwitchToForgot && (
+            <button
+              type="button"
+              onClick={onSwitchToForgot}
+              className="px-3.5 py-1.5 rounded-full border border-ticket-beige bg-ticket-ivory text-ticket-charcoal font-semibold hover:border-ticket-burgundy transition-colors cursor-pointer"
+            >
+              Reset Password
+            </button>
+          )}
+        </div>
+      )}
+
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="block text-xs uppercase tracking-wider font-semibold text-ticket-charcoal/40 mb-1.5">First Name</label>
-            <input 
-              type="text" 
+            <input
+              type="text"
               name="firstName"
               value={formData.firstName}
               onChange={handleChange}
-              placeholder="First" 
+              placeholder="First"
               required
               autoComplete="given-name"
-              className="w-full px-4 py-3 bg-ticket-ivory border border-ticket-beige rounded-xl text-sm outline-none focus:border-ticket-gold transition-colors" 
+              className="w-full px-4 py-3 bg-ticket-ivory border border-ticket-beige rounded-xl text-sm outline-none focus:border-ticket-gold transition-colors"
             />
           </div>
           <div>
             <label className="block text-xs uppercase tracking-wider font-semibold text-ticket-charcoal/40 mb-1.5">Last Name</label>
-            <input 
-              type="text" 
+            <input
+              type="text"
               name="lastName"
               value={formData.lastName}
               onChange={handleChange}
-              placeholder="Last" 
+              placeholder="Last"
               required
               autoComplete="family-name"
-              className="w-full px-4 py-3 bg-ticket-ivory border border-ticket-beige rounded-xl text-sm outline-none focus:border-ticket-gold transition-colors" 
+              className="w-full px-4 py-3 bg-ticket-ivory border border-ticket-beige rounded-xl text-sm outline-none focus:border-ticket-gold transition-colors"
             />
           </div>
         </div>
-        
+
         <div>
           <label className="block text-xs uppercase tracking-wider font-semibold text-ticket-charcoal/40 mb-1.5">Email Address</label>
-          <input 
-            type="email" 
+          <input
+            type="email"
             name="email"
             value={formData.email}
             onChange={handleChange}
-            placeholder="name@domain.com" 
+            placeholder="name@domain.com"
             required
             autoComplete="email"
-            className="w-full px-4 py-3 bg-ticket-ivory border border-ticket-beige rounded-xl text-sm outline-none focus:border-ticket-gold transition-colors" 
+            className="w-full px-4 py-3 bg-ticket-ivory border border-ticket-beige rounded-xl text-sm outline-none focus:border-ticket-gold transition-colors"
           />
         </div>
-        
+
+        <PhoneNumberInput
+          id="signup-phone"
+          label="Mobile Number"
+          value={formData.phone}
+          onChange={(e164OrRaw) => setFormData((prev) => ({ ...prev, phone: e164OrRaw }))}
+          required
+        />
+
         <div>
-          <div className="flex justify-between items-end mb-1.5">
-            <label className="block text-xs uppercase tracking-wider font-semibold text-ticket-charcoal/40">Password</label>
-            <span className={`text-[10px] font-semibold uppercase tracking-wide ${strength.color}`}>
-              {strength.label}
-            </span>
-          </div>
-          <PasswordField 
-            label={null}
+          <PasswordField
+            id="signup-password"
+            label="Password"
             name="password"
             value={formData.password}
             onChange={handleChange}
             autoComplete="new-password"
+            minLength={MIN_PASSWORD_LENGTH}
+            maxLength={MAX_PASSWORD_LENGTH}
+          />
+          <PasswordStrengthMeter
+            password={formData.password}
+            email={formData.email}
+            fullName={`${formData.firstName} ${formData.lastName}`}
           />
         </div>
 
-        <PasswordField 
+        <PasswordField
+          id="signup-confirm-password"
           label="Confirm Password"
           name="confirmPassword"
           value={formData.confirmPassword}
           onChange={handleChange}
           autoComplete="new-password"
+          minLength={MIN_PASSWORD_LENGTH}
+          maxLength={MAX_PASSWORD_LENGTH}
         />
-        
+
         <label className="flex items-start gap-2 cursor-pointer group pt-2">
-          <input 
-            type="checkbox" 
+          <input
+            type="checkbox"
             name="agreeTerms"
             checked={formData.agreeTerms}
             onChange={handleChange}
-            className="mt-1 w-4 h-4 rounded border-ticket-beige text-ticket-burgundy focus:ring-ticket-gold focus:ring-offset-0 cursor-pointer shrink-0" 
+            className="mt-1 w-4 h-4 rounded border-ticket-beige text-ticket-burgundy focus:ring-ticket-gold focus:ring-offset-0 cursor-pointer shrink-0"
           />
           <span className="text-xs text-ticket-charcoal/70 group-hover:text-ticket-charcoal transition-colors leading-snug">
-            I agree to the <Link to="/terms" target="_blank" className="text-ticket-burgundy hover:underline font-medium">Terms & Conditions</Link> and <Link to="/privacy" target="_blank" className="text-ticket-burgundy hover:underline font-medium">Privacy Policy</Link>
+            I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="text-ticket-burgundy hover:underline font-medium">Terms & Conditions</Link> and <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="text-ticket-burgundy hover:underline font-medium">Privacy Policy</Link>
           </span>
         </label>
 
-        <button 
-          type="submit" 
+        <button
+          type="submit"
           disabled={loading}
-          className="w-full bg-ticket-burgundy text-ticket-white py-3 rounded-full font-medium hover:bg-ticket-burgundy/90 transition-colors mt-6 disabled:opacity-70 flex justify-center items-center h-12 shadow-[0_4px_12px_rgba(214,179,123,0.2)] hover:shadow-[0_6px_18px_rgba(214,179,123,0.3)] hover:-translate-y-0.5"
+          className="w-full bg-ticket-burgundy text-ticket-white py-3 rounded-full font-medium hover:bg-ticket-burgundy/90 transition-colors mt-6 disabled:opacity-70 flex justify-center items-center h-12 shadow-[0_4px_12px_rgba(214,179,123,0.2)] hover:shadow-[0_6px_18px_rgba(214,179,123,0.3)] hover:-translate-y-0.5 cursor-pointer"
         >
           {loading ? (
             <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -220,10 +270,10 @@ const SignupForm = ({ onSwitchToLogin }) => {
           )}
         </button>
       </form>
-      
+
       <p className="text-center text-xs text-ticket-charcoal/50 mt-6">
         Already have an account?{' '}
-        <button onClick={onSwitchToLogin} className="text-ticket-burgundy font-semibold hover:underline">
+        <button onClick={onSwitchToLogin} className="text-ticket-burgundy font-semibold hover:underline cursor-pointer">
           Login
         </button>
       </p>
